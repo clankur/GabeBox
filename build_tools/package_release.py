@@ -185,18 +185,21 @@ def assemble(appx, certificate, output, dependencies):
     files = [Path(f"{stem}.appx"), Path(f"{stem}.cer")]
     shutil.copyfile(appx, output / files[0])
     shutil.copyfile(certificate, output / files[1])
+    # The release page lists every file flat, so the output folder and
+    # SHA256SUMS use the names users download. The zip keeps Visual Studio's
+    # AppPackages layout, as Moonlight's does.
+    archived = [(name, name.as_posix()) for name in files]
     for framework in frameworks:
-        relative = Path("Dependencies/x64") / framework.name
-        (output / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(framework, output / relative)
-        files.append(relative)
+        shutil.copyfile(framework, output / framework.name)
+        files.append(Path(framework.name))
+        archived.append((files[-1], f"Dependencies/x64/{framework.name}"))
     with ZipFile(output / f"{stem}.zip", "w", ZIP_DEFLATED) as bundle:
-        for relative in files:
-            bundle.write(output / relative, relative.as_posix())
+        for name, member in archived:
+            bundle.write(output / name, member)
     files.append(Path(f"{stem}.zip"))
-    sums = "".join(f"{hashlib.sha256((output / relative).read_bytes()).hexdigest()}  {relative.as_posix()}\n"
-                   for relative in files)
-    (output / "SHA256SUMS").write_text(sums, encoding="ascii")
+    sums = "".join(f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}\n" for name in files)
+    # LF endings on every runner, so shasum -c reads the names exactly.
+    (output / "SHA256SUMS").write_bytes(sums.encode("ascii"))
     return output / files[0]
 
 
