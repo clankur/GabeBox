@@ -217,7 +217,7 @@ static void McCensus(unsigned number, unsigned seconds) {
    during its visit. Values are copied into a local table under the locks and logged afterwards. */
 #define SFW_MAX 128
 typedef UINT64 (*SfwGetFn)(void *heap);
-typedef struct SfwEntry { UINT64 footprint, total, used; unsigned depth; char name[56]; } SfwEntry;
+typedef struct SfwEntry { UINT64 footprint, total, used, limit; unsigned depth; char name[56]; } SfwEntry;
 typedef struct SfwWalker { unsigned count; SfwEntry *entries; } SfwWalker;
 static void SfwRecord(SfwWalker *w, void *heap, unsigned depth) {
     if (w->count >= SFW_MAX) return;
@@ -226,6 +226,7 @@ static void SfwRecord(SfwWalker *w, void *heap, unsigned depth) {
     e->footprint = ((SfwGetFn)vt[0xA0 / 8])(heap);
     e->total = ((SfwGetFn)vt[0xA8 / 8])(heap);
     e->used = ((SfwGetFn)vt[0xB0 / 8])(heap);
+    e->limit = *(const UINT64 *)((const BYTE *)heap + 0x60);
     e->depth = depth;
     const char *name = *(const char *const *)((const BYTE *)heap + 0x80);
     unsigned n = 0;
@@ -277,6 +278,7 @@ static void SfwWalk(const BYTE *image, unsigned seconds, UINT64 uiUsed) {
         out = McDec(Text(out, " foot-kib="), e->footprint >> 10);
         out = McDec(Text(out, " used-kib="), e->used >> 10);
         out = McDec(Text(out, " total-kib="), e->total >> 10);
+        out = McDec(Text(out, " limit-kib="), e->limit >> 10);
         out = Text(Text(out, " name="), e->name);
         McEmit(line, out);
     }
@@ -321,7 +323,41 @@ static DWORD WINAPI McWatch(void *unused) {
           if (image && uiUsed && (walkDelta >= (4ull << 20) || tick - lastWalkTick >= 60000)) {
               SfwWalk(image, (unsigned)((tick - start) / 1000), uiUsed);
               lastWalkUsed = uiUsed; lastWalkTick = tick;
-          } }
+          }
+#ifdef SF_CALLREPORT
+          /* Diagnostic (-DSF_CALLREPORT, with -DSF_MEMREPORT and its print traps): once, when the arena first passes
+             60 MiB, run the game's own Scaleform memory report (exe+0x1D28FE0 with 0, the report its arena failure
+             path prints), so its per-heap statistics reach the live trace while the game is still running. */
+          static int reported;
+          if (image && !reported && uiUsed >= (60ull << 20)) {
+              reported = 1;
+              char rLine[80], *rOut = McDec(Text(rLine, "asset sfw-report-begin used-kib="), uiUsed >> 10);
+              McEmit(rLine, rOut);
+              ((void (*)(void *))(PVOID)(image + 0x01D28FE0u))(NULL);
+              rOut = Text(rLine, "asset sfw-report-end");
+              McEmit(rLine, rOut);
+          }
+#endif
+#ifdef SF_FORCEGC
+          /* Diagnostic (-DSF_FORCEGC): once, when the arena first passes 60 MiB (after the settings pages on the
+             DRS-Off route), make the call the arena's own failure path makes before its retry (exe+0x1D294B0 with
+             0): [exe+0x7BE3E00]->vtbl[0x188](movie, 2) on the root movie, then walk again. */
+          static int forced;
+          if (image && !forced && uiUsed >= (60ull << 20)) {
+              forced = 1;
+              void *movie = *(void *volatile *)(image + 0x07BE3E00u);
+              char gcLine[120], *gcOut = McDec(Text(gcLine, "asset sfw-gc before-kib="), uiUsed >> 10);
+              McEmit(gcLine, gcOut);
+              if (movie) ((void (*)(void *, unsigned))(*(void ***)movie)[0x188 / 8])(movie, 2);
+              const UINT64 after = *(volatile const UINT64 *)(image + 0x07B84868u);
+              gcOut = McDec(Text(gcLine, "asset sfw-gc after-kib="), after >> 10);
+              gcOut = McDec(Text(gcOut, " movie="), movie != NULL);
+              McEmit(gcLine, gcOut);
+              SfwWalk(image, (unsigned)((tick - start) / 1000), after);
+              lastWalkUsed = after; lastWalkTick = tick;
+          }
+#endif
+          }
 #endif
         if (delta >= (8ull << 20) || uiDelta >= (1ull << 20) || tick - lastEmitTick >= 30000) {
             char line[200], *out = McDec(Text(line, "asset mc-sample s="), (tick - start) / 1000);
