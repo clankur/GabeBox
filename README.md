@@ -109,6 +109,19 @@ The builder verifies Valve’s [pinned client manifest](runtime/steam/pins/steam
 
 ### 3. Publish a release
 
+#### Build a release on GitHub
+
+Run the [GabeBox release build](.github/workflows/gabebox-build.yml) from the Actions tab, or with `gh workflow run gabebox-build.yml -f version=1.2.0.0`. Choose a four-part version higher than every earlier release. No local inputs are needed:
+
+1. The workflow builds the Steam Core template, presenter, WebView2 host and primary XAML host from the selected commit.
+2. It assembles them over the published GabeBox release pinned as the base (`BASE_TAG` in the workflow, and its SHA-256 in `VERIFIED_BASES`), stages Valve’s pinned UI from Valve’s CDN, and strips Valve’s files again before the layout leaves the Linux runner.
+3. A Windows runner packs the layout with MakeAppx, signs it with a new certificate for the package publisher, and adds the `Microsoft.VCLibs` frameworks, a single zip and `SHA256SUMS`.
+4. It creates a draft release `gabebox-v<version>` with those files, the build inputs and generated notes.
+
+Install the draft’s files on a console and verify them before you publish. To build a later release on a newer base, pin that release’s APPX hash in `VERIFIED_BASES` and update `BASE_TAG` and `BASE_ASSET`. A push that changes the workflow runs it as a dry run and keeps the files as the `gabebox-release` artifact.
+
+#### Build a release locally
+
 A development layout carries Valve’s client so it can be tested without the first-run download. A public release must not. `build_tools/release.sh` removes Valve’s files from the layout, checks the result, and packs and signs it as `GabeBox_<version>_x64.appx` with its `.cer`. The check fails if the package still holds a Valve library or client file, or if its native component predates the on-console download.
 
 ```sh

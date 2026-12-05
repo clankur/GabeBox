@@ -11,6 +11,18 @@ on:
       - 'tools/artifacts.py'
       - '.github/workflows/xbox-probe.yml'
       - '.github/workflows/xbox-fhd-present.yml'
+  # gabebox-build.yml builds the Steam Core template and presenter for a release from the same commit.
+  workflow_call:
+    inputs:
+      graphics_control_version:
+        type: string
+        required: false
+        default: ''
+      skip_graphics_controls:
+        description: 'Build only the probe packages and Steam Core template'
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       graphics_control_version:
@@ -320,6 +332,7 @@ jobs:
   # creation calls), run under Git Bash with the same LLVM, Windows SDK and Steam Core template as the job above.
   pipeline-cache-control:
     needs: windows-sdk-package
+    if: ${{ !inputs.skip_graphics_controls }}
     runs-on: windows-2022
     strategy:
       fail-fast: false
