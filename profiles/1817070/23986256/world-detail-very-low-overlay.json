@@ -1,0 +1,17 @@
+[
+  {
+    "offset": 30384978,
+    "expected_sha256": "1b4ca3500b8fbaf48e305f1d3a596834dc26f74b5fefcdf4e4ea763b9a2d459b",
+    "replacement": "world-detail-very-low-lod.bin"
+  },
+  {
+    "offset": 30384985,
+    "expected_sha256": "c0bdc586595c7838b51259340eead5e2c465d31f0720f60f6f944005b6389d54",
+    "replacement": "world-detail-very-low-traffic.bin"
+  },
+  {
+    "offset": 30384992,
+    "expected_sha256": "29652f04a861166898d7b98a0cf13f0f9714429b5d151904490dfbefebd126c7",
+    "replacement": "world-detail-very-low-crowd.bin"
+  }
+]

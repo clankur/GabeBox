@@ -1970,3 +1970,240 @@ Every run restored and verified the player's saves (`slot0 e3cfef672fa1`, `slot2
 - Audio and save/reload need a person at the console.
 
 The title cannot be counted yet.
+
+## Intro to Fisk Tower at 720p: runs of December 5
+
+**Setup.** Steam AppID 1817070, build 23986256. The Xbox Series X took a system update during this pass: OS `26100.9673` → `26100.9691` (Device Portal certificate rotated; new pin approved). Every package below repacks the `1.0.63102.0` content line (`base-layout-63134`) with only the listed files changed. Saves were checked before and restored and verified (`ALL-OK`) after every run.
+
+**Both saves start at the opening cutscene.** Profile 1 (1%) and Profile 2 (0%) both resume in Peter's apartment. Reaching Fisk Tower therefore requires passing the issue #99 hang first.
+
+### The opening-cutscene hang is one draw (issue #99)
+
+| Run | Package | Change | Result |
+| --- | --- | --- | --- |
+| sv1 | `1.0.63134.0` | Diagnostic loader: drop every `ExecuteIndirect` whose vertex shader digest is `A415462D8E5CA98E` | `asset skip-vs first` at scene load; no hang at 313 s; the cutscene played past the phone shot into the opening swing |
+| sp1 | `1.0.63141.0` | Play loader `c6b50df7`; recipe with the ModelSkinMatrixBuffer 16 MiB cut reverted to the original `call GetPoolSize` (`e8cb6e4a00` at RVA `0x1784C50`; recipe `c0ee82e8`) | Hung as before: `DXGI_ERROR_DEVICE_HUNG` about 82 s after Continue, then the near-null write at `exe+0x1CBBD80` |
+
+- **That draw is the trigger.** Skipping it is a diagnostic, not a fix. The root cause is being traced separately.
+- **The skin-matrix pool cut is ruled out.** It landed the same day as the first recorded hang (e0aee4f, November 27), but restoring the stock pool did not change the hang.
+- **The green and magenta lighting** in the skip run is the known per-launch probe tint (November 27), not an effect of the skip.
+
+### Rendering resolution
+
+- **The game already renders a 1280×720 back buffer.** With the hosted 1280×720 monitor, the game logs `Fake monitor used (1280x720)`, `Resolution: 1280x720`, `Upscale method: None` and `Swapchain native backbuffer (windows) resolution: 1280x720`. This is the same with the 72c7182 window adapter (sv1) and with the hosted-monitor change (sp1).
+- **What `dxgi request-width 0x780` means.** In the packaged adapter (`XboxWin32Dxgi.dll` `8469a4f8`), it is the `Width` the game passes when it first creates its swap chain, taken from the 1920×1080 window. The adapter does not trace `ResizeBuffers`, and the game logs its back buffer as 1280×720 twice. So the earlier reading that the game "upscales into a 1080p chain" is not established. The final buffer size still needs a capture from `inspect-render` during a live run.
+- **Dynamic Resolution Scaling** defaults to a 30 FPS target in this configuration. A locked 720p needs it Off.
+
+### Changing graphics settings at the main menu crashes the next world load
+
+| Run | Package | Settings changed at the main menu | Result |
+| --- | --- | --- | --- |
+| ft1 | `1.0.63142.0` | LOD, Traffic, Crowd and Hair to Very Low; DRS Off | About 8 s after the save load began: `0xC00000FD` stack overflow |
+| ft2 | `1.0.63143.0` | Traffic and Crowd to Very Low (LOD Low); DRS Off | About 8 s after the load began: access violation at `exe+0x3529A2A` |
+| ctl1 | `1.0.63160.0` | None (LOD, Vehicle, Crowd and Hair Low) | Loaded normally into the cutscene |
+| vl1 | `1.0.63161.0` | None; Very Low from the `world-detail-very-low` defaults overlay (log: LOD, Vehicle and Crowd `Lowest`) | Loaded normally into the cutscene |
+| nl1 | `1.0.63162.0` | Crowd to Very Low; loader `ac1af57d` (this branch's play build with `-ULAZY_GENERAL`) | Loaded into Fisk Tower gameplay; alive past 60 s |
+| lz1 | `1.0.63163.0` | Crowd to Very Low; loader `68a5c545` (this branch's play build, demand commit on) | Loaded into Fisk Tower gameplay; alive past 90 s |
+
+| cb1 | `1.0.63190.0` | Crowd to Very Low; loader `c6b50df7` (the ft1/ft2 loader) | Loaded into Fisk Tower gameplay |
+| drs1 | `1.0.63191.0` | DRS Off only; loader `68a5c545` | About 9 s after Continue: near-null write at `exe+0x3549495` |
+| drs2 | `1.0.63192.0` | DRS Off only; loader `ee98d7d2` (VM-fault record) | About 10 s after Continue: `0xC00000FD` stack overflow |
+| drs4 | `1.0.63194.0` | DRS Off only; loader `c7ea5fb5` (arena sampler) | About 11 s after Continue: near-null write at `exe+0x34CE5B2`; the UI arena was full |
+
+- **Demand commit alone is not the trigger.** nl1 and lz1 differ only in `LAZY_GENERAL`, and both survived the same runtime change.
+- **DRS Off is the trigger, on either loader.** Crowd alone survived on both `68a5c545` and `c6b50df7`. DRS Off alone crashed in every run. ft1 and ft2 both included DRS Off.
+- **Profile 2 starts a new game.** Profile 2 (0%) opens the difficulty and "Before You Start" flow, which explains ctl1's apartment scene. Profile 1 (1%) resumes inside Fisk Tower.
+
+#### Fix: give the UI arena back its game-defined size (December 5)
+
+**Cause.** The crash is our recipe's UI budget, not a game or Xbox defect. The base recipe cuts the Scaleform arena from the game's 188 MiB to 96 MiB. Changing DRS at the main menu and then loading the world needs more than that:
+- the settings pages leave about 27 MiB live in `UIManagerAS3` and the global heap (see the heap walks below);
+- the world load adds the HUD movies;
+- the arena then fills, and the AS3 VM writes through an unchecked null `Alloc` result.
+
+Whether that memory is collectable garbage was tested twice; ml1 shows it is live:
+- **ml1** (`1.1.63231.0`) gave the root movie the limit a stock-arena game would set (0.35 × 96 MiB instead of 0.7 × 96 MiB, one `mulss` operand at RVA `0x1D28B64`). `UIManagerAS3` grew past it anyway, from 34.7 to 39.4 MiB used, and the load crashed at the same site.
+- **gc1** (`1.1.63230.0`) made the arena failure path's own call `[exe+0x7BE3E00]->vtbl[0x188](movie, 2)` from the loader thread. The call never returned, so it gives no answer.
+
+**Fix.** The selected profile overlay `scaleform-arena-game-default-overlay.json` restores the game's own bytes at the two offsets the base recipe's arena entries patch:
+- `8b1d8223d605` at file offset 30563628 reads the `GUI` config size;
+- `48c7450800000002` at 30563778 restores the 32 MiB `HeapDesc.Limit`.
+
+The merge replaces the base recipe's entries at those offsets. The recipe built from `play-build.json` (`535ea26d`) is byte-identical to the one st1 ran.
+
+| Run | Package | Route | Result |
+| --- | --- | --- | --- |
+| st1 | `1.1.63233.0` (heap-walk loader `7a2c1dbb`, recipe `535ea26d`) | Profile 1 → Settings → Display and Graphics → DRS Off, applied → Continue | Loaded into Fisk Tower gameplay and still running at C+60 s and after. Arena capacity 192,384 KiB; in use peaked at 106,791 KiB, beyond the old 96 MiB. The lowest commit headroom was 564 MiB (644 MiB settled). 30 s from 14:22:04Z: 59.93 FPS, lowest second 59, p99 19.0 ms, worst 19.8 ms, 0 frames over 33 ms, all shared GPU textures. The game log: `Resolution: 1280x720`, `Dynamic resolution FPS target: 0`, `Upscale method: None`. |
+
+Saves were restored after the run (ALL-OK). Leaving the settings pages writes the profile (`[Save] Request save type 0`), and the world load autosaves, so every run of this route needs the restore.
+
+Play packages for verification: `1.1.63234.0`, `1.1.63235.0` and `1.1.63236.0` (play loader `79c3e2e7`, recipe `535ea26d`, window `95c18387`).
+
+**Independent verification (vf1–vf3).** A separate verifier agent (`xbox-game-verify`) took lease #292 (14:27–14:50Z). It unpacked the three packages and confirmed their hashes. It also parsed the recipe and confirmed the game's own bytes at both offsets. Then it ran:
+
+| Run | Package | Route | Result |
+| --- | --- | --- | --- |
+| vf1 | `1.1.63234.0` | DRS 30 → Off at the menu, applied → Continue at 14:31:58Z | Fisk Tower gameplay, still running about C+5 min; 0 `Unhandled exception`. Arena 192,384 KiB; peak in use 106,880 KiB (above 98,304 from loader s=189); lowest commit headroom 634 MiB. 30 s from 14:34:10Z: 59.967 FPS, lowest second 59, worst 19.67 ms, 0 frames over 33 ms, all shared GPU textures. The right stick turned the camera, and `inspect-input` showed serial 154 acknowledged. |
+| vf2 | `1.1.63235.0` | DRS 30 → 45 and Crowd Density Low → Medium at the menu → Continue at 14:41:43Z | Fisk Tower gameplay, still running at C+102 s; peak in use 107,575 KiB; lowest headroom 626 MiB; 59.933 FPS, lowest second 59 |
+| vf3 | `1.1.63236.0` | Profile 2 → Continue (opening cutscene) | Running at every check through C+185 s; 0 `DEVICE_HUNG`; `icb-install value=0` |
+
+- **Saves.** Restored after every run; the final check was ALL-OK.
+- **Measurement artifact.** Each Device Portal screenshot causes a 500–570 ms presenter gap, so the frame windows above contain no screenshots.
+- **Not covered.** Audio, save and reload, and return to the library. The evidence covers one title.
+- **Open.** Wavy building facades in the dive shot (vf3, `c165`) are the open rippled-facade issue recorded under issue #99.
+
+#### Cause: the Scaleform UI arena runs out during the world load
+
+The play loader now samples two counters every 0.5 s: the UI arena's live bytes (`exe+0x7B84868`, maintained by the arena's Alloc and Free at `exe+0x1D22EB0` and `exe+0x1D22F50`) and its capacity (`exe+0x628E458`).
+
+drs4, by time after the loader started:
+
+| Time | Event | UI arena in use |
+| --- | --- | --- |
+| 9 s | Boot | 24,184 KiB |
+| 67–90 s | Profiles and main menu | about 36,200 KiB |
+| 91 s | Settings opened | 51,662 KiB |
+| 97 s | Display and Graphics opened | 65,294 KiB |
+| 138 s | Back at the main menu, Continue | 66,314 KiB (not released) |
+| 147–148 s | World load | 82,105 → 95,927 KiB of 98,304 KiB |
+| 148 s | — | Near-null write in the AS3 VM; the game's crash handler reports 568–632 MB of commit still available |
+
+- **What fails.** The faulting sites (`0x3549495`, `0x34CE5B2`, ft2's `0x3529A2A`) all write through the result of Scaleform's global heap `Alloc` (`[exe+0x7DD6D48]`, vtable +0x70) without checking it. In `0x3549410`, for example, a hash table grows by `24 × buckets + 16` bytes. The stack overflows (ft1, drs2) come from the same VM during the same load.
+- **The arena is fixed by design.** It is the global heap's only system allocator, with no fallback to system memory. On failure, Alloc runs the game's own Scaleform memory report and a forced garbage collection (`exe+0x1D28FE0`, `exe+0x1D294B0`), then retries once.
+- **Size settings.** The game's own arena is 188 MiB (`0x2F000` KiB, the `GUI` configuration's `ScaleformMemory` at `exe+0x7A88AB4`, in KiB), less a 128 KiB reserve: capacity 192,384 KiB; the global heap's `HeapDesc.Limit` is 32 MiB. The base recipe's `scaleform-arena-96mib` entries replace both with 96 MiB, which halves the arena. (Earlier lines here called 48 MiB the stock size. That was this project's own cut, from build `.245`, which "lowered … the Scaleform pool to 48 MiB" for commit headroom; `.302`–`.315` then raised it back in steps to 96 MiB.)
+- **Why only DRS Off crashes.** The Crowd runs visited the same settings pages but stayed under the limit. Why the DRS change adds more during the load than a Crowd change is not yet measured.
+- **Where the arena goes (hw2, hw3).** Heap walks on `1.1.63228.0` and `1.1.63229.0` (play loader with `-DSF_HEAPWALK`; `4b02aa7f`, then `53ec9a6b` with report-safe names), on the DRS-Off route with Profile 1. Used KiB per heap:
+
+  | Heap | Main menu, before Settings (hw2) | Back at the menu after Display and Graphics (hw2) | World load, last walk before the fault (hw3) |
+  | --- | --- | --- | --- |
+  | `MovieView "UIManagerAS3.swf"` | 14,138 | 32,377 | 39,241 |
+  | Global (own pages) | 7,968 | 16,231 | 23,724 |
+  | `MovieView "ModelHudFull.gfx"` | — | — | 14,053 (8,440 one second earlier) |
+  | Other heaps (fonts, icons, title, HUD data) | about 5,000 | about 5,000 | about 10,900 |
+  | Arena in use | 36,186 | 63,654 | 97,382 of 98,304 |
+
+  - The settings pages' memory is in the root AS3 movie view (`UIManagerAS3.swf`, which hosts `LobbyShell`) and in the global heap's own pages. It is not in a movie of its own.
+  - The arena's in-use count runs about 10 MiB above the heap tree's total, at every walk.
+  - hw2 faulted about 8 s after Continue with `0xC00000FD` (stack overflow); hw3 with a near-null write at `exe+0x363E30B`.
+  - Both runs autosaved during the load (`[Save] Request save type 2`), which changed `slot0` and the user prefs. Both were restored (ALL-OK). Any run of this route needs the restore.
+  - The display page sees one fake 1280×720 monitor (`[Render] Fake monitor used (1280x720)`), so an inflated mode list does not explain the growth.
+  - The held objects are live (ml1): see "Fix: give the UI arena back its game-defined size" above.
+- **The arena size is the game's own data, not a platform tier.** The arena size is the `ScaleformMemory` field of the reflected `GUI` configuration. Its sibling fields include `MeshCacheMaxSize`, the `GlyphCache*` sizes and `FontUseSystemFont`. The structure is in `.bss` and is filled from configuration data at startup. No code path picks it by RAM or GPU. Whether a Windows PC also passes 48 MiB after the settings pages is not measured: no PC baseline exists.
+- **The settings pages load no new movie.** With the game's UI log channel on (sf1, channel 8), every movie load prints `ScaleformLoader::CacheMovie` or `OpenFile`, and each cached file prints an `INCREF`/`DECREF`:
+  - the boot caches the HUD, pause, popup and RTT movies (24 MiB);
+  - the main menu opens `LobbyShell.gfx` and `lobby/Title.gfx` (36 MiB);
+  - opening Settings (+18 MiB) and Display and Graphics (+11 MiB) prints no load line.
+
+  So the held 29 MiB is ActionScript objects and render caches created inside `LobbyShell`, not cached movies. The game also opens `art/PC.gfx` for its button art.
+- **Scaleform heap tree (4.5.31, from the executable).** The next measurement walks the heap tree from the loader to attribute the held memory to a heap:
+  - The global heap pointer is `[exe+0x7DD6D48]`. It is a `MemoryHeapPT` with vtable `exe+0x535B240`.
+  - Vtable slots: `+0x20` CreateHeap, `+0x50` Alloc(size, info), `+0x60` Free, `+0x70` AllocAutoHeap(owner, size, info), `+0xA0` GetFootprint, `+0xA8` GetTotalFootprint, `+0xB0` GetUsedSpace, `+0xB8` GetTotalUsedSpace. The getters take the heap lock.
+  - Heap fields: `+0x38` flags (the start of `HeapDesc`), `+0x60` limit, `+0x68` heap ID, `+0x78` parent, `+0x80` name, `+0x98` a `CRITICAL_SECTION *` (the heap lock), `+0xD0` allocation engine (own footprint at `+0x230`).
+  - Child heaps form a list: the first is `[heap+0x90]`, a child's next link is `[child+0x10]`, and the list ends at the parent's own `+0x80`. The game's `GetTotalFootprint` (`exe+0x3192550`) walks it this way while holding the parent's lock.
+  - Child heaps are named `MovieDef "<file>"`, `MovieView "<file>"` and `MovieData "<file>"`.
+  - A static map from an RE pass placed `MemoryHeap::VisitChildHeaps` at `exe+0x11AD070`. That address is inside a static initializer, not a function entry. The first heap-walk build called it and crashed the game about 30 s after launch (hw1, `1.1.63227.0`, loader `f76bbfcf`): access violation at `exe+0x1C5D9D3`, called from `exe+0x11AD09B`. Check every address from a static map against the disassembly before calling it.
+
+  The play loader built with `-DSF_HEAPWALK` walks the list itself, under each parent's lock, as `GetTotalFootprint` does. It walks whenever the arena's use moves by 4 MiB, and at least every 60 s. It prints one `asset sfw-heap` line per heap with at least 256 KiB, with its footprint, used and total sizes, depth and name. The walk checks the vtable first and prints `sfw-skip` if it does not match.
+- **"Cpu Buffer Optimize" is also the low-VRAM PC path.** The game stores the `UMA` and `CacheCoherentUMA` bytes at device `+0x1F64`/`+0x1F65` (`exe+0x1900697`). At `exe+0x19002F1` it then sets the global byte `exe+0x7A41A28` (printed as "Using Cpu Buffer Optimize") when the device is UMA, when the reported video memory is at most 3 GiB, or when a third flag is set. So PCs with a GPU of 3 GiB or less take the same buffer path. It selects where D3D buffers live, not the size of the Scaleform arena.
+- **Reporting a discrete GPU does not work (dc1).** `1.0.63212.0` reported `UMA = FALSE` and `CacheCoherentUMA = FALSE` from `CheckFeatureSupport(ARCHITECTURE/ARCHITECTURE1)`. The game logged `Is UMA: No Is Cache Coherent: No` and still `Using Cpu Buffer Optimize: Yes`. Its first `CreateHeap` then failed with `E_INVALIDARG` (`0x80070057`), as did the `CreatePlacedResource` on that heap. The game faulted 0.1 s later. Xbox rejects the heap properties the game picks for a discrete GPU, so this is not a usable A/B for either the arena or the cutscene hang.
+- **The crashing loader is newer.** ft1 and ft2 ran `c6b50df7`, the play build at f04d16f. That build adds two things over `68a5c545`:
+  - the demand-commit recommit and fault-pass changes (939141e);
+  - the pruned warm-up with three replay threads (`-DPSO_WARMUP_LIST=1 -DPSO_REPLAY_THREADS=3 -DPSO_BG_RESERVE=1`).
+- **Both f04d16f builds rebuild byte-identically** from `git archive f04d16f analysis/spider-man-play-loader runtime`: `c6b50df7` as is, and `49071d0a` with the three defines removed.
+- **Where Continue resumed.** In nl1 and lz1, Continue on Profile 1, after the settings change, resumed inside Fisk Tower (the "Server Room" objective). ctl1 showed Peter's apartment 40 s after its Continue, from the same restored saves. What decides between the two is not yet established.
+- **Fisk Tower frame sample, lz1.** 30 s of settled gameplay from 06:14:53 UTC on `1.0.63163.0`:
+  - 1799 frames at 59.97 FPS; the lowest rolling second had 59 frames;
+  - p99 18.4 ms; worst 19.5 ms;
+  - all frames were shared GPU textures;
+  - the game logged `Resolution: 1280x720`, `Upscale method: None` and a 1280×720 swap-chain back buffer.
+
+- **The fault chain is in Scaleform's ActionScript 3 VM.** A caller in the ft2 stack (`exe+0x34AD2B0`) references "Can't execute ABC from %s".
+- **The same pattern was recorded before.** Setting the DRS target at the main menu let the world load, but then the game faulted in Scaleform at `exe+0x0363E338`.
+- **The Very Low values themselves load fine** (vl1). The crash follows applying a change from the menu at runtime.
+- **The changed values did not persist.** After each crash the menu showed the previous values.
+- **Open.** It is unknown whether the trigger is the change itself or visiting the graphics page. Also unknown is whether the cause is the Scaleform arena (stock limit 32 MiB, raised to 96 MiB by the recipe), commit, or the render-target rebuild. The Very Low settings remain unmeasured at the tower.
+- **Defaults overlay.** `world-detail-very-low-overlay.json` (optional, not selected) sets the defaults for LOD, Traffic and Crowd to Very Low (`c7 47 74/78/7c 00…` at RVA `0x1CFAD52`). A saved `HKCU\Software\Insomniac Games\Marvel's Spider-Man Remastered\Graphics` value still wins. The game reads that key through the console's own registry API, with no adapter in between, and validates only an upper bound.
+
+### Opening-cutscene hang (issue #99): `ExecuteIndirect` without a count buffer (December 5)
+
+These runs continue the hang analysis on branch `spiderman-hang-99` at `5807d32`. The loaders are built from that tree with the same flags (`play -DGPU_PROF -DQTL_HANG -DARGS_CAPTURE -DGPU_MARKERS -DINDIRECT_TRACE=0xA415462D8E5CA98EULL`) plus one diagnostic define each. The patch is `listprof.h` only. Each run used base layout `1.0.63134.0` with the hosted 720p window, the route Profile 2 → Continue → apartment cutscene, and a save check before the run (ALL-OK).
+
+| Run | Package | Loader | Change | Result |
+| --- | --- | --- | --- | --- |
+| cap6 | `1.0.63213.0` | `bb5866a6` | `-DCAP_VS_VERTS=6`: before every `ExecuteIndirect` drawn with VS `A415462D`, `WriteBufferImmediate` sets the draw's vertex count to 6 (one strand), between `INDIRECT_ARGUMENT`↔`COPY_DEST` barriers | Device removed as `DXGI_ERROR_DEVICE_HUNG` 81 s after Continue; first unfinished batch is the same traced `ExecuteIndirect` |
+| swp1 | `1.0.63214.0` | `32035414` | `-DSWAP_PS`: the pipelines with pixel shader `DE1E37B7` or `2C7A900C` are created with the unmodified pixel shader of their working sibling, `D19A9330` | `ix-swap-ps` applied to both; the hung pipeline (n=1912) ran PS `D19A9330`; `DEVICE_HUNG` at the same draw |
+| nb1 | `1.0.63215.0` | `cc28a3e6` | `-DNO_BLEND_HAIR`: the same pipelines keep their shaders with blending off | Inconclusive. The cutscene passed the phone shot at Continue+106 s, then the console dropped off the network and rebooted (new Device Portal certificate). The reboot cleared `TempState`, and the present trace stops at its ~9,500-record cap (about 170 s), so neither shows the outcome |
+| nb2 | `1.1.63216.0` | `cc28a3e6` | Rerun of nb1. Version above the published `1.1.0.0` that another session had installed | `ix-noblend` applied to all six hair pipelines (4 × `DE1E37B7`, 2 × `2C7A900C`); the hung pipeline n=1929 ran with blend `0.5.2.1.8.2.1` (off). `DEVICE_HUNG` 80 s after Continue, at the same `ExecuteIndirect` (open marker `kind=i`, VS `A415462D`, signature `0xF01B3C20`) |
+| sb1 | `1.1.63217.0` | `439e93af` | `-DSIBLING_PSO`: at each `ExecuteIndirect` drawn with a hair pipeline (PS `DE1E37B7`/`2C7A900C`), bind a working sibling (PS `C4F4ED10`/`D19A9330`, same root signature) that has already executed, then rebind the original | No swap happened (`ix-sib none`): the working siblings never run through this `ExecuteIndirect`. `DEVICE_HUNG` as before |
+| sb2 | `1.1.63218.0` | `2ca463a5` | Same, without the "already executed" condition | 7,680+ hair draws were swapped to `C4F4ED10` (pso `0xC274CAB0`) from the menu on; `DEVICE_HUNG` 82 s after Continue, open marker on the same `ExecuteIndirect` |
+| sb3 | `1.1.63219.0` | `021b14df` | `-DSIBLING_PSO -DSIB_PS=0x5D26D2A4`: the sibling is n=723, same VS and HS but domain shader `7CDCE7E6` instead of `33FE5B22` | 7,680+ hair draws swapped; `DEVICE_HUNG` at the same `ExecuteIndirect` |
+| dd1 | `1.1.63220.0` | `c7117156` | `-DDIRECT_VS_VERTS=6`: each `ExecuteIndirect` drawn with VS `A415462D` becomes `DrawInstanced(6, 1, 0, 0)` on the same bound pipeline, root arguments and targets | **No hang.** Passed the phone and toaster shots and reached gameplay (Peter at the window, "Hold RT to swing", Continue+168 s); alive 3+ min, 35–58 FPS. Hair drawn as one strand. Profile 2's `slot1` autosaved and was restored |
+| st1 | `1.1.63221.0` | `ca564f03` | `-DARGS_STAGE`: before each traced `ExecuteIndirect`, copy its 16 argument bytes into a loader-owned DEFAULT-heap buffer (barriered `COPY_DEST`→`INDIRECT_ARGUMENT`) and execute from the copy | `DEVICE_HUNG` at the same call. The first unfinished batch on the only busy direct queue (q=2) is one list holding the 107×60 dispatch and this `ExecuteIndirect` |
+| cb1 | `1.1.63222.0` | `e9cd4d60` | `-DCOUNT_BUFFER`: each traced `ExecuteIndirect` without a count buffer gets a constant count buffer holding `MaxCommandCount` (UPLOAD heap, no barrier). Arguments, pipeline and state are the title's own | **No hang.** Full hair (24,000-vertex draw). Passed the phone and toaster shots and reached gameplay at the apartment window; game log 52.7–56.8 FPS during the cutscene. `slot1` autosaved and was restored |
+
+**What this rules out.**
+- **The draw's workload.** The game's own count for the hung draw was 24,000 vertices (`0x5DC0` at argument offset 16, the same value the hang agent captured). Six vertices hang the same way.
+- **The argument buffer.** st1 executes from a fresh loader-owned copy of the same 16 bytes and still hangs; cap6 had already shown the command processor can write that buffer.
+- **The shaders and the data they read.** dd1 draws the same six vertices with the same pipeline, descriptor tables, root arguments and render targets as cap6, which hung. Only the way the draw is issued differs: direct instead of `ExecuteIndirect`. sb3 also swapped the domain shader without effect.
+- **The pipeline object.** In sb2 the hung call ran with a different, already-compiled pipeline (PS `C4F4ED10`, blend off) and still hung. So did the fresh pipelines of swp1 and nb2.
+- **"First execution of the hair pipelines".** sb2 shows the hair pipelines (`DE1E37B7`, `2C7A900C`) drawing through this `ExecuteIndirect` about 120 times a second (twice a frame) from the menu on. They are the normal pipelines for this call, not new at the hang.
+- **Blend state.** With blending off, the hung pipeline is identical to its sibling in blend and stencil, and still hangs.
+- **The pixel shaders.** With every stage of the hung pipeline identical to a pipeline that draws every frame (VS `A415462D`, HS `7B848BC2`, DS `33FE5B22`, PS `D19A9330`), the draw still hangs. The fresh compile of an unmodified game shader on this OS build is fine; only edited bytecode crashed `newbe_xs`.
+
+**Cause.** On this console, the title's `ExecuteIndirect` with no count buffer stops the GPU on one frame of the cutscene. Issuing the same command a different way completes:
+
+| Issued as | Pipeline, bindings, targets | Arguments | Result |
+| --- | --- | --- | --- |
+| `ExecuteIndirect`, no count buffer (title) | title's | title's (24,000 vertices) | hangs |
+| `ExecuteIndirect`, no count buffer | title's, or four other pipelines | title's, 6 vertices, or a fresh copy | hangs (cap6, swp1, nb2, sb2, sb3, st1) |
+| `DrawInstanced` | title's | 6 vertices, direct | completes (dd1) |
+| `ExecuteIndirect` with a count buffer = `MaxCommandCount` | title's | title's | completes (cb1) |
+
+D3D12 executes min(count, `MaxCommandCount`) commands, so the count-buffer form is the same call. Nothing the title supplies decides the outcome; the path the console's command processor takes does. Why the no-count path stops on this frame, and not on the ~10,000 earlier executions of the same call, is inside the console's D3D12 runtime and was not traced further. The title is correct by the D3D12 contract.
+
+**Fix (shared layer).** `runtime/win32/d3d12-indirect-count.h` patches `ExecuteIndirect` in every direct and compute list implementation and forwards each call that has no count buffer with a constant count buffer holding `MaxCommandCount`. The count buffer is a 4 KiB UPLOAD-heap buffer written once (word i holds i, the last word `UINT_MAX`); an UPLOAD resource stays in `GENERIC_READ`, which includes `INDIRECT_ARGUMENT`, so no barrier is recorded. Calls that already name a count buffer, and bundles, are untouched. The play loader installs it after the small-array-copy adapter (`icb-install` and `icb-rewrite` trace lines); `-DNO_INDIRECT_COUNT` leaves it out for A/B. The play loader built without it is byte-identical to `c7ea5fb5`.
+
+**Play build with the fix (fx1).** Package `1.1.63223.0`, play loader `f50995ff` (`build.sh play`, this branch), window `95c18387`, lease #285. Trace: `icb-install n=1 value=0`, two list implementations patched (`icb-list-vtable` 0 and 1, the second a compute list), `icb-rewrite` with `MaxCommandCount` 1. Profile 2 → Continue at 13:03:28Z: the cutscene played through the phone, toaster and window-dive shots into the "Hold RT to swing" view, and the game was still running at Continue+200 s. No `DEVICE_HUNG`. Game log: 56.7, 54.1 and 53.1 FPS for the cutscene minutes, 32.9 for the minute with the load into the window scene, then 58.0. Profile 2's autosave was restored (ALL-OK).
+
+**Independent verification (vA, vB).** A separate verifier agent took lease #286 (13:08–13:30Z). It unpacked and checked `1.1.63224.0` and `1.1.63225.0`, both with loader `f50995ff` and window `95c18387`, then ran Profile 2 → Continue twice from a fresh launch.
+
+| Run | Package | Continue (UTC) | Result | Frame windows, 30 s (720p internal, shared GPU textures) |
+| --- | --- | --- | --- | --- |
+| vA | `1.1.63224.0` | 13:12:26 | Running at every check from C+30 s to C+165 s, stopped by hand at about C+265 s; 0 `DEVICE_HUNG` | 58.83, 57.83 and 57.83 FPS; lowest second 26–27 |
+| vB | `1.1.63225.0` | 13:20:36 | Running for about 8 minutes, stopped by hand; 0 `DEVICE_HUNG` | 58.93 FPS; 56.37 across the load into the window scene |
+
+- **Trace.** `icb-install value=0`, the same two list vtables, and `icb-rewrite` counts up to 131,072 (vA) and 262,144 (vB).
+- **Input.** Holding RT at "Hold RT to swing" swung Spider-Man on a web ("Release RT to detach"). `inspect-input` showed the trigger sample acknowledged. Menu navigation worked.
+- **Fisk Tower regression check.** Continue on Profile 1 later in the vB session resumed at the Server Room objective. Two 30 s windows gave 59.93 FPS, lowest second 59, worst frame 19.7 ms, 0 frames over 33 ms. This matches lz1. That world was entered from the main menu after an earlier load, not from a fresh launch.
+- **Saves.** Restored after each run; the final check was ALL-OK.
+- **Not covered.** Audio, save and reload, and return to the library were not checked. The hang was not reproduced on the old loader in the same session. The evidence covers one title and one call pattern.
+- **Open performance work.** Every opening-cutscene and street window has one or two stalls of 517–567 ms, so the lowest one-second count is 26–29. Without a run of the loader without the fix, it is unknown whether these predate the change. The Fisk Tower windows had none.
+
+**PR head (ph1).** This branch adds the adapter on top of the pruned warm-up play default (f04d16f). Its play loader is `79c3e2e7`, not the verified `f50995ff`, so I ran it once myself: package `1.1.63226.0`, lease #287. Profile 2 → Continue at 13:35:01Z:
+- the game was running at every check to C+200 s and reached "Hold RT to swing";
+- the game log has 0 `DEVICE_HUNG`;
+- trace: `icb-install value=0`, the same two list vtables, and `icb-rewrite` counts up to 131,072;
+- frames: 59.9 FPS (lowest second 58) for the 30 s from 13:35:15Z, and 56.7 FPS (lowest second 27) across the load into the window scene from 13:37:05Z.
+
+Profile 2's autosave was restored (ALL-OK). This run was not independently verified.
+
+**Open in that scene, not caused by the fix.** Building facades in the "Hold RT to swing" view look rippled. dd1, which changed only the hair draws and left every other `ExecuteIndirect` alone, shows the same ripples, and no earlier build reached this view.
+
+**Pipeline state before nb2**, for the record:
+
+| Pipelines | Blend (`BlendEnable.Src.Dest.Op.SrcA.DestA.OpA`) | Stencil (`enable.read.write.pass.func`) |
+| --- | --- | --- |
+| Working, every frame (PS `C4F4ED10`, `D19A9330`) | `0.2.1.1.2.1.1` (off) | `1.255.255.3.8` or `0.255.255.1.8` |
+| Hung (PS `DE1E37B7`, `2C7A900C`; n=1882–1912) | `1.5.2.1.8.2.1`: `SRC_ALPHA`, `ONE`, `ADD`; alpha `INV_DEST_ALPHA`, `ONE`, `ADD` | `1.255.255.3.8` or `0.255.255.1.8` |
+
+The render target is `R11G11B10_FLOAT` (format 26) with a `D32_FLOAT_S8X24_UINT` depth-stencil (format 20). Depth writes are off and the depth test is `GREATER_EQUAL`. The `INV_DEST_ALPHA` alpha factor reads a channel the target does not have. The same call site (same signature, root signature and argument buffer) ran without hanging 31 and 41 traced executions earlier. Which pipeline it used then is not recorded.
+
+**Image descriptors at the hung draw.** The RDNA image descriptors decode to plausible textures: t0 an 853×480 2D array (the DRS-scaled depth), t9 a 3D texture, t5–t13 2D arrays. Textures have no GPU address in the D3D12 API, so the trace cannot map them to resources. DRED returned no breadcrumbs at all on this console (dr1), so its "no page fault" result is not evidence either way.
+
+**Diagnostic patch.** `hang-diag-cap-swap-noblend.diff` (cap6, swp1, nb1/nb2) and `hang-diag-indirect.diff` (sb1–sb3, dd1, st1, cb1) in the local artifacts folder, against `analysis/spider-man-play-loader/listprof.h` at `5807d32`. The defines are `CAP_VS_VERTS`, `SWAP_PS`, `NO_BLEND_HAIR`, `SIBLING_PSO`/`SIB_PS`, `DIRECT_VS_VERTS`, `ARGS_STAGE` and `COUNT_BUFFER`.
+
+### Tooling notes
+
+- **Autoplay runs once per package version** (`steamBigPictureLaunchProbePackage` in local settings), so each new launch needs a new version. Device Portal refuses downgrades.
+- **Remote pad and mouse input do not reach the Big Picture web view.** The first pad press in the game only wakes the menu.
+- **After a crash, the newest TempState stage can be the previous run's.** Copy `loader-trace.txt` while the game is running.

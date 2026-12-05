@@ -145,7 +145,51 @@ static HRESULT STDMETHODCALLTYPE AllocRemovedCached(ID3D12Device *self) {
 
 #include "gpuprof.h"
 
+#ifdef REPORT_DISCRETE
+/* Trial (-DREPORT_DISCRETE): answer the architecture queries as a discrete adapter (UMA and
+   CacheCoherentUMA FALSE), the layout the title is tuned for on desktop GPUs. On a UMA device the
+   game logs "Is UMA: Yes" and turns on "Cpu Buffer Optimize"; this separates that path from the
+   UI-arena exhaustion and the opening-cutscene hang. Every other query passes through unchanged. */
+typedef HRESULT (STDMETHODCALLTYPE *CheckFeatureFn)(ID3D12Device *, D3D12_FEATURE, void *, UINT);
+static CheckFeatureFn checkFeatureOriginal;
+
+static HRESULT STDMETHODCALLTYPE ReportDiscreteFeature(ID3D12Device *device, D3D12_FEATURE feature, void *data, UINT size) {
+    const HRESULT result = checkFeatureOriginal(device, feature, data, size);
+    if (SUCCEEDED(result) && data &&
+            ((feature == D3D12_FEATURE_ARCHITECTURE && size == sizeof(D3D12_FEATURE_DATA_ARCHITECTURE)) ||
+             (feature == D3D12_FEATURE_ARCHITECTURE1 && size == sizeof(D3D12_FEATURE_DATA_ARCHITECTURE1)))) {
+        D3D12_FEATURE_DATA_ARCHITECTURE *architecture = data;
+        static volatile LONG reported;
+        if (InterlockedIncrement(&reported) <= 4) {
+            const DWORD error = GetLastError();
+            char line[120], *out = CensusDec(Text(line, "asset d3d12-architecture feature="), (unsigned long long)feature);
+            out = CensusDec(Text(out, " uma="), (unsigned long long)architecture->UMA);
+            out = CensusDec(Text(out, " coherent="), (unsigned long long)architecture->CacheCoherentUMA);
+            out = Text(out, " reported=discrete");
+            CensusEmit(line, out);
+            SetLastError(error);
+        }
+        architecture->UMA = FALSE;
+        architecture->CacheCoherentUMA = FALSE;
+    }
+    return result;
+}
+
+static void ReportDiscreteInstall(ID3D12Device *device) {
+    void **const vtable = *(void ***)device;
+    ULONG protection = 0, ignored = 0;
+    if (vtable[13] == (void *)ReportDiscreteFeature ||
+            !VirtualProtectFromApp(&vtable[13], sizeof(void *), PAGE_READWRITE, &protection)) return;
+    checkFeatureOriginal = (CheckFeatureFn)vtable[13];
+    InterlockedExchangePointer(&vtable[13], (void *)ReportDiscreteFeature);
+    VirtualProtectFromApp(&vtable[13], sizeof(void *), protection, &ignored);
+}
+#endif
+
 static void AllocInstall(ID3D12Device *device) {
+#ifdef REPORT_DISCRETE
+    ReportDiscreteInstall(device);
+#endif
 #if defined(PLAY_BUILD) && !defined(GPU_PROF)
     static const unsigned slots[] = {27, 28, 29, 53, 54, 37};
 #else

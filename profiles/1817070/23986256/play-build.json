@@ -1,14 +1,16 @@
 {
-  "description": "Spider-Man play build for Steam build 23986256: recipe overlays applied in this order, the owned texture restores, and the play loader built from analysis/spider-man-play-loader with build.sh play. The memory budget (SoundBankAlloc 128 MiB, 1280x720 hosted render) keeps at least 250 MiB of commit free in the Fisk Tower atrium; see analysis/spider-man-compatibility.md, Memory headroom variants. The load-time defines serve the game its recorded session warm-up list and replay the rest on three threads, for about 50 s unattended Play to gameplay; see Prune with three replay threads after the root-signature fix.",
+  "description": "Spider-Man play build for Steam build 23986256: recipe overlays applied in this order, the owned texture restores, and the play loader built from analysis/spider-man-play-loader with build.sh play. The memory budget (SoundBankAlloc 128 MiB, 1280x720 hosted render) keeps at least 250 MiB of commit free in the Fisk Tower atrium; see analysis/spider-man-compatibility.md, Memory headroom variants. The load-time defines serve the game its recorded session warm-up list and replay the rest on three threads, for about 50 s unattended Play to gameplay; see Prune with three replay threads after the root-signature fix. The last overlay returns the Scaleform UI arena to the game's own 188 MiB (the base recipe cut it to 96 MiB, which a settings change at the main menu plus the next world load overruns); see Changing graphics settings at the main menu crashes the next world load.",
   "recipe_overlays": [
     "managed-buffer-448mib-overlay.json",
     "model-skin-matrix-buffer-16mib-overlay.json",
     "memory-cuts-loader-overlay.json",
     "texture-quality-medium-overlay.json",
-    "light-grid-slots-1024-overlay.json"
+    "light-grid-slots-1024-overlay.json",
+    "scaleform-arena-game-default-overlay.json"
   ],
   "optional_recipe_overlays": {
-    "half-refresh-vsync-overlay.json": "the game's own VSync half-refresh (30 FPS) default; measured, not selected"
+    "half-refresh-vsync-overlay.json": "the game's own VSync half-refresh (30 FPS) default; measured, not selected",
+    "world-detail-very-low-overlay.json": "defaults for Level of Detail, Traffic Density and Crowd Density set to Very Low (0); a saved Graphics registry value still wins; not yet measured at Fisk Tower"
   },
   "loader": {
     "build": "analysis/spider-man-play-loader/build.sh",
