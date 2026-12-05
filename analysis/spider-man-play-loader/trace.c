@@ -664,9 +664,63 @@ static BOOL ObserveScaleformArrayResize(EXCEPTION_POINTERS *exception) {
     return TRUE;
 }
 
+#ifdef SF_MEMREPORT
+/* Diagnostic (-DSF_MEMREPORT plus a recipe trap): the game's channel printer at exe+0x016E4D83 formats each
+   line into a stack buffer and passes it to a debug print that release builds stub out (exe+0x01BBB4E0).
+   The trap replaces that call (e8 58 67 4d 00 -> cc 90 90 90 90) and records the line instead, so the
+   game's own Scaleform memory report (printed when its UI arena is exhausted, exe+0x01D28FE0) reaches
+   the loader trace. The sampler enables the report's channel (bit 8 of the mask at exe+0x0772E078). */
+static BOOL ObserveGameDebugPrint(EXCEPTION_POINTERS *exception) {
+    const EXCEPTION_RECORD *fault = exception->ExceptionRecord;
+    CONTEXT *context = exception->ContextRecord;
+    if (fault->ExceptionCode != EXCEPTION_BREAKPOINT || !context) return FALSE;
+    const ULONG_PTR image = (ULONG_PTR)GetModuleHandleW(NULL);
+    const ULONG_PTR address = (ULONG_PTR)fault->ExceptionAddress;
+    const BOOL report = image && (address == image + 0x01D290C0u || address == image + 0x01D29121u);
+    if (!image || (address != image + 0x016E4D83u && !report) ||
+            (context->Rip != address && context->Rip != address + 1))
+        return FALSE;
+    const BYTE *code = (const BYTE *)address;
+    if (code[0] != 0xcc || code[1] != 0x90 || code[4] != 0x90) return FALSE;
+    static volatile LONG printed, reports;
+    const DWORD error = GetLastError();
+    const char *text = (const char *)(ULONG_PTR)context->Rdx;
+    /* The UI arena's failure dump (exe+0x01D28FE0) prints each Scaleform heap report as one "%s" string at
+       exe+0x01D290C0 and exe+0x01D29121; record the first two reports line by line. */
+    if (report && text && InterlockedIncrement(&reports) <= 2) {
+        char line[240];
+        for (UINT lines = 0, i = 0; lines < 1500 && text[i]; ++lines) {
+            char *out = Text(line, "asset sf-report ");
+            for (UINT n = 0; n < 200 && text[i] && text[i] != '\n'; ++n, ++i)
+                if (text[i] != '\r') *out++ = (text[i] >= 0x20 && text[i] < 0x7f) ? text[i] : '?';
+            while (text[i] && text[i] != '\n') ++i;
+            if (text[i] == '\n') ++i;
+            out = Text(out, "\r\n");
+            AppendTrace(line, (DWORD)(out - line));
+        }
+    } else if (!report && text && InterlockedIncrement(&printed) <= 4000) {
+        char line[240];
+        char *out = Text(line, "asset sf-print ");
+        for (UINT i = 0; i < 200 && text[i]; ++i) {
+            const char c = text[i];
+            if (c == '\n' || c == '\r') continue;
+            *out++ = (c >= 0x20 && c < 0x7f) ? c : '?';
+        }
+        out = Text(out, "\r\n");
+        AppendTrace(line, (DWORD)(out - line));
+    }
+    context->Rax = 0;
+    context->Rip = address + 5;
+    SetLastError(error);
+    return TRUE;
+}
+#else
+static BOOL ObserveGameDebugPrint(EXCEPTION_POINTERS *exception) { (void)exception; return FALSE; }
+#endif
+
 static LONG WINAPI ObserveFault(EXCEPTION_POINTERS *exception) {
     if (ObserveScaleformBudget(exception) || ObserveWorldAllocationFailure(exception) || ObserveWorldZoneLookup(exception) ||
-        ObserveScaleformArrayResize(exception)) return EXCEPTION_CONTINUE_EXECUTION;
+        ObserveScaleformArrayResize(exception) || ObserveGameDebugPrint(exception)) return EXCEPTION_CONTINUE_EXECUTION;
     const EXCEPTION_RECORD *fault = exception->ExceptionRecord;
     const BOOL access = fault->ExceptionCode == EXCEPTION_ACCESS_VIOLATION;
     if (access && fault->NumberParameters >= 2 && fault->ExceptionInformation[1] < 4096) {
@@ -703,6 +757,28 @@ static LONG WINAPI ObserveFault(EXCEPTION_POINTERS *exception) {
                     AppendTrace(line, (DWORD)(out - line));
                 }
             }
+            SetLastError(previous);
+        }
+    }
+    /* AS3 VM hash-table growth (exe+0x03549410) writes its new table without checking the Scaleform
+       global heap's Alloc result (vtable+0x70); exe+0x03529A2A is the ft2 site in the same VM. Record
+       the arena and the requested size: rbx holds the new bucket count, 24 bytes per bucket plus 16. */
+    if (access && fault->NumberParameters >= 2 && fault->ExceptionInformation[1] < 4096 && exception->ContextRecord) {
+        const ULONG_PTR image = (ULONG_PTR)GetModuleHandleW(NULL);
+        const ULONG_PTR address = (ULONG_PTR)fault->ExceptionAddress;
+        if (image && (address == image + 0x03549495u || address == image + 0x03529A2Au)) {
+            const DWORD previous = GetLastError();
+            TraceScaleformBudget("vm-fault", 0, 0);
+            const DWORD64 buckets = exception->ContextRecord->Rbx;
+            char line[160];
+            char *out = Hex(Text(line, "asset scaleform-vm-fault buckets=0x"), (DWORD)(buckets >> 32), 8);
+            out = Hex(out, (DWORD)buckets, 8);
+            out = Hex(Text(out, " bytes=0x"), (DWORD)((buckets * 24u + 16u) >> 32), 8);
+            out = Hex(out, (DWORD)(buckets * 24u + 16u), 8);
+            out = Hex(Text(out, " thread=0x"), GetCurrentThreadId(), 8);
+            out = Text(out, "\r\n");
+            AppendTrace(line, (DWORD)(out - line));
+            SaveRenderFailure(line, (DWORD)(out - line));
             SetLastError(previous);
         }
     }
@@ -1611,6 +1687,15 @@ static void SacTrace(const char *event, unsigned long long a, unsigned long long
     out = CensusDec(Text(out, " value="), b);
     CensusEmit(line, out);
 }
+#ifndef NO_INDIRECT_COUNT
+#include "d3d12-indirect-count.h"
+static void IcbTrace(const char *event, unsigned long long a, unsigned long long b) {
+    char line[120], *out = Text(Text(Text(line, "asset "), event), " n=");
+    out = CensusDec(out, a);
+    out = CensusDec(Text(out, " value="), b);
+    CensusEmit(line, out);
+}
+#endif
 #include "allocs.h"
 #ifdef HEAP_ADDR
 #include "heapaddr.h"
@@ -2226,6 +2311,12 @@ UINT64 WINAPI XboxGetStartupInfoW(LPSTARTUPINFOW startup, const D3D12_HEAP_DESC 
             xboxSacTrace = SacTrace;
             const HRESULT sac = XboxSacInstall((ID3D12Device *)startupDevice, (XboxSacPlacedFn)allocOriginal[29]);
             SacTrace("sac-install", (unsigned long long)(sac == S_OK), (unsigned long long)(DWORD)sac);
+#ifndef NO_INDIRECT_COUNT
+            /* issue #99: ExecuteIndirect without a count buffer can hang the console's GPU */
+            xboxIcbTrace = IcbTrace;
+            const HRESULT icb = XboxIcbInstall((ID3D12Device *)startupDevice);
+            IcbTrace("icb-install", (unsigned long long)(icb == S_OK), (unsigned long long)(DWORD)icb);
+#endif
         }
 #ifdef HEAP_ADDR
         if (SUCCEEDED(result) && startupDevice) HeapAddressInstall((ID3D12Device *)startupDevice);
