@@ -157,23 +157,12 @@ function setupHost(steamId, windowState, catalogs) {
     };
 }
 
-// Exercise Valve's own menu, gateway and history router. The test browser stays
-// offline. Its separate page provides a live, empty initial document, and
-// intercepts the public Store request before any response bytes are returned.
-async function checkStore(browser, page, popup) {
+// GabeBox plays owned games only. Valve's original Store row stays in the main
+// menu and opens a notice that points to Steam on another device. The isolated
+// Store browser is never created, and no Family View lock or PIN prompt appears.
+async function checkStore(page, popup) {
     await pressNative(page, 3);
     const menu = popup.frameLocator('iframe[name="MainMenu_uid2"]');
-    await page.evaluate(() => {
-        const create = SteamClient.BrowserView.Create;
-        window.fixtureStoreCreate = [];
-        SteamClient.BrowserView.Create = options => {
-            try { return create(options); }
-            catch (error) {
-                fixtureStoreCreate.push({keys:Object.keys(options), error:error.message});
-                throw error;
-            }
-        };
-    });
     const store = menu.getByText('Store', {exact: true});
     await store.waitFor({state:'visible'});
     const focus = () => store.evaluate(element => {
@@ -186,40 +175,28 @@ async function checkStore(browser, page, popup) {
     for (let step = 0; step < 10 && !(await focus()); step++) await pressNative(page,128);
     assert(await focus(), 'Stock Store row did not gain Valve controller focus');
     await pressNative(page,4);
-    const request = action => page.waitForFunction(action =>
-        window.fixtureCalls.find(call => call?.method === 'store-browser' && call.action === action), action);
-    const create = await request('create').catch(async error => { throw new Error(error.message + ' ' +
-        JSON.stringify(await page.evaluate(() => fixtureStoreCreate)) + ' ' +
-        (await popup.locator('#popup_target').innerText()).slice(0, 500)); });
-    const {id} = await create.jsonValue();
-    assert(!await page.evaluate(() => fixtureCalls.some(c => c?.method === 'store-browser' && c.action === 'navigate')));
-    const isolated = await browser.newContext();
-    try {
-        const remote = await isolated.newPage();
-        const initial = await remote.evaluate(() => ({
-            url:location.href, ready:document.readyState === 'complete', empty:document.body?.childElementCount === 0,
-            opener:!!window.opener, children:window.frames.length
-        }));
-        assert.deepEqual(initial,{url:'about:blank',ready:true,empty:true,opener:false,children:0});
-        await page.evaluate(({id, url}) => hostEvent({event:'store-browser', id, kind:'initial-document', url}),
-            {id, url: initial.url});
-        const nav = await (await request('navigate')).jsonValue();
-        assert.equal(nav.id, id);
-        assert.equal(nav.url, 'https://store.steampowered.com/');
-        const requested = remote.waitForRequest(nav.url);
-        await isolated.route('**/*', route => route.abort('internetdisconnected'));
-        await remote.goto(nav.url).catch(() => {});
-        assert.equal((await requested).url(), nav.url);
-        await page.evaluate(({id,url,request}) => {
-            hostEvent({event:'store-browser', id, kind:'start', url, request});
-            hostEvent({event:'store-browser', id, kind:'complete', url, request, success:false, code:1});
-        }, nav);
-        await page.waitForFunction(() => {
-            let r; webpackChunksteamui.push([['fixture-store-route'], {}, f => { r=f; }]);
-            return r(5757).oy.WindowStore.GamepadUIMainWindowInstance.History.location.pathname === '/steamweb';
-        });
-        console.log('Original Store menu requested the public HTTPS Store from /steamweb; network intentionally blocked.');
-    } finally { await isolated.close(); }
+    const notice = popup.getByText('Buy games on Steam', {exact: true});
+    await notice.waitFor({state:'visible', timeout:6000}).catch(async error => {
+        throw new Error(error.message + '\n' + (await popup.locator('body').innerText()).slice(0, 700)); });
+    assert(await popup.getByText(/store\.steampowered\.com/).first().isVisible());
+    await page.waitForTimeout(500);
+    assert(!await page.evaluate(() => fixtureCalls.some(call => call?.method === 'store-browser')),
+        'The Store notice must not create the isolated Store browser');
+    const state = await page.evaluate(() => {
+        let r; webpackChunksteamui.push([['fixture-store-route'], {}, f => { r=f; }]);
+        const parental = r(54069).jR;
+        return {path: r(5757).oy.WindowStore.GamepadUIMainWindowInstance.History.location.pathname,
+            store: parental.BIsFeatureBlocked(1), storeLink: parental.BIsURLBlocked('https://store.steampowered.com/app/620/'),
+            community: parental.BIsFeatureBlocked(2), library: parental.BIsFeatureBlocked(11), locked: parental.hasAnyLocks};
+    });
+    assert.notEqual(state.path, '/steamweb');
+    assert.deepEqual({...state, path: undefined},
+        {path: undefined, store: true, storeLink: true, community: false, library: false, locked: false});
+    await pressNative(page,4);
+    await notice.waitFor({state:'hidden', timeout:6000});
+    await assert.rejects(page.evaluate(() => SteamClient.URL.ExecuteSteamURL('steam://open/storefront')),
+        /Unsupported Steam navigation/);
+    console.log('Original Store menu row showed the buy-on-Steam notice; Store entry points are blocked without a lock.');
 }
 
 async function checkHome(page, popup) {
@@ -1247,7 +1224,7 @@ async function verifyStartup(browser, source, steamId, nativeGamepads = false) {
                     return;
                 }
                 if (homeOnly) { await checkHome(page, popup); return; }
-                if (storeOnly) { await checkStore(browser, page, popup); return; }
+                if (storeOnly) { await checkStore(page, popup); return; }
                 if (networkOnly) { await checkNetwork(page, popup); return; }
                 if (storageOnly) {
                     await checkStorage(page, popup).catch(error => { throw new Error(error.message + '\n' + [...errors].slice(-8).join('\n')); });

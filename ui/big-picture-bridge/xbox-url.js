@@ -42,9 +42,9 @@ function installXboxUrls(client, activeApp = () => 0) {
     }
     const subscriptions = new Map();
     // These local navigation commands select Valve-owned screens. Commands
-    // involving remote peers, checkout, account changes or programs have no
-    // Xbox protocol handler here.
-    const localNavigation = /^(?:open\/(?:library|games|downloads|friends|screenshots|storefront|bigpicture(?:\/(?:games|librarydetails|storefront))?)|nav\/(?:games|downloads)|(?:open\/)?settings(?:\/[a-z0-9_-]+)?)$/;
+    // involving remote peers, the Store, checkout, account changes or programs
+    // have no Xbox protocol handler here. GabeBox only plays owned games.
+    const localNavigation = /^(?:open\/(?:library|games|downloads|friends|screenshots|bigpicture(?:\/(?:games|librarydetails))?)|nav\/(?:games|downloads)|(?:open\/)?settings(?:\/[a-z0-9_-]+)?)$/;
     const overlayRoute = 'open/apprunningcontrols';
     let pendingOverlay = 0;
     function showGameOverlay(appId) {

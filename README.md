@@ -6,15 +6,17 @@
 
 GabeBox aims to bring Valve’s SteamOS experience to Xbox Series X and Series S. Sign in with Steam Guard to play your own Steam library. GabeBox adapts desktop windowing, graphics, and controller input so supported games can run locally on the Xbox.
 
+GabeBox is a hub for the games you already own. The Steam Store is turned off inside GabeBox. To buy a game, use the Steam app on your phone, Steam on a PC, or [store.steampowered.com](https://store.steampowered.com/). The game then appears in your GabeBox library, ready to install.
+
 GabeBox is another game library for Developer Mode, next to [Moonlight](https://github.com/TheElixZammuto/moonlight-xbox) for games streamed from your PC and [RetroArch](https://docs.libretro.com/guides/install-xbox/) for emulated systems. It installs the same way: download a signed package from [Releases](https://github.com/clankur/GabeBox/releases) and add it with its dependencies in Device Portal. [Install guide](docs/INSTALL.md)
 
-Compatibility is experimental and depends on the game’s Steam build and the runtime packaged for it. The results below are from Series X testing. Series S verification is still open.
+Compatibility is experimental and depends on the game’s Steam build and the runtime packaged for it. The results below are from Series X testing. Series S verification is still open. GabeBox might also run on an Xbox One in Developer Mode, but it is untested there, and its older CPU and GPU would lower game performance.
 
 [Requirements](#requirements) · [Releases](#releases) · [Install](docs/INSTALL.md) · [What works](#what-works) · [Setup](#setup) · [Build from source](#build-from-source) · [Open issues](#open-issues)
 
 ## Requirements
 
-- **Xbox Series X or Series S** in Developer Mode with Device Portal enabled and an Xbox profile signed in. [Activate Developer Mode](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/devkit-activation)
+- **Xbox Series X or Series S** in Developer Mode with Device Portal enabled and an Xbox profile signed in. An Xbox One in Developer Mode might also work, but it is untested. [Activate Developer Mode](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/devkit-activation)
 - **Steam account** that owns the games you want to play, with Steam Guard in the Steam Mobile app to approve the QR sign-in.
 - **Internet access and free space** on the Xbox for Steam sign-in and game downloads. [Provision Xbox development storage](#provision-xbox-development-storage)
 - **A browser** on a computer, phone or tablet that can reach the Xbox’s Device Portal. Building from source or scripting deployment also needs Python 3.9 or newer and a checkout of this repository.
@@ -35,7 +37,7 @@ Development packages built from `main` (the `1.0.232` series) were tested on Ser
 - **Install, Downloads, and storage.** Big Picture’s **Install** button feeds the authenticated Steam download queue, and the detail page switches to **Play** when the download finishes. The stock Downloads and Storage pages show the queue and the `D:` Xbox Development Storage library with its free space. USB drives can also hold a Steam library. [Downloads and storage evidence](analysis/steam-ui-downloads-storage.md#console-acceptance)
 - **Steam Cloud saves.** The stock **Manage → Cloud backups** menu creates backups and restores them.
 - **Game presentation and input.** Hosted games present through a shared native 1920 × 1080 renderer using shared GPU textures. The SDL, XInput, and presenter paths share one hosted controller packet. [Native fullscreen presentation](docs/GAME-LAUNCH.md#native-fullscreen-presentation)
-- **Store recovery.** A Store request that stalls now times out, clears the loading state, and returns to the Library. [Store investigation](analysis/steam-ui-store.md#latest-series-x-check)
+- **Store turned off.** Big Picture’s **Store** menu item explains where to buy games instead of opening the Store. Store suggestions, sale notifications, and Store links are hidden. [Store notice](ui/big-picture-bridge/xbox-store-disabled.js)
 
 | Game | Observed on Xbox Series X |
 | --- | --- |
@@ -122,12 +124,11 @@ Publishing the release starts the [release assets workflow](.github/workflows/ga
 | --- | --- |
 | **Windows game compatibility** | Spider-Man needs complete world rendering and verified movement. Factorio, Unity titles, and the DOS runtime for X-COM still need work on `main`. 32-bit x86 titles such as Terraria need a shared 32-bit runtime. [Compatibility investigations](analysis/steam-compatibility.md) · [Spider-Man #67](https://github.com/clankur/GabeBox/issues/67) · [Factorio #43](https://github.com/clankur/GabeBox/issues/43) · [Terraria #34](https://github.com/clankur/GabeBox/issues/34) · [X-COM #44](https://github.com/clankur/GabeBox/issues/44) |
 | **Performance** | Hades (56.03 FPS with hitches) and Spider-Man (51.23 FPS) miss sustained 60 FPS at native 1080p. Slay the Spire and Stardew Valley need gameplay samples on the current build. [Cloud and performance analysis](analysis/steam-ui-cloud-performance.md) · [Hades results](analysis/hades-compatibility.md) |
-| **Store** | Store requests reach the WebView2 controller but time out without a navigation start. Loaded storefront content and product navigation are still unconfirmed. [Store investigation](analysis/steam-ui-store.md) |
 | **Overlay and Steam Input** | The physical-controller Play → overlay → Resume → Exit cycle is unverified on the current build. Controller settings show no connected controllers, and Steam-owned remapping is untested. [Overlay and input review](analysis/steam-ui-overlay-input.md) · [Steam Input design](analysis/steam-input.md) |
 | **Downloads and storage** | Cold shared-prerequisite recovery and competing download transitions need an isolated library on Xbox. Pause and queue reordering are unsupported. [Queue and path analysis](analysis/steam-ui-downloads-storage.md) · [Game paths #54](https://github.com/clankur/GabeBox/issues/54) · [Download queue #55](https://github.com/clankur/GabeBox/issues/55) |
 | **Saves** | Cloud backup and restore are verified only for Slay the Spire. Other titles need save and reload checks through Big Picture **Play**. [Steam Cloud #56](https://github.com/clankur/GabeBox/issues/56) |
 | **Mouse input** | A Dev Mode package cannot read a physical Xbox mouse. Presenting the mouse as a controller through an Xbox Adaptive Controller adapter awaits hardware testing. [Mouse input finding](analysis/xbox-mouse-input.md) · [mouse2xac #83](https://github.com/clankur/GabeBox/issues/83) |
-| **Series S** | No results yet. |
+| **Series S and Xbox One** | No results yet. Xbox One is untested and might not support every runtime component. |
 
 [Browse all open issues](https://github.com/clankur/GabeBox/issues?q=is%3Aissue+is%3Aopen)
 
