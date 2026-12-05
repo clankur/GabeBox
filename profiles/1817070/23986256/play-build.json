@@ -8,7 +8,8 @@
     "light-grid-slots-1024-overlay.json"
   ],
   "optional_recipe_overlays": {
-    "half-refresh-vsync-overlay.json": "the game's own VSync half-refresh (30 FPS) default; measured, not selected"
+    "half-refresh-vsync-overlay.json": "the game's own VSync half-refresh (30 FPS) default; measured, not selected",
+    "world-detail-very-low-overlay.json": "defaults for Level of Detail, Traffic Density and Crowd Density set to Very Low (0); a saved Graphics registry value still wins; not yet measured at Fisk Tower"
   },
   "loader": {
     "build": "analysis/spider-man-play-loader/build.sh",

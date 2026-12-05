@@ -207,30 +207,132 @@ static void McCensus(unsigned number, unsigned seconds) {
     }
 }
 
+#ifdef SF_HEAPWALK
+/* Diagnostic (-DSF_HEAPWALK): walk Scaleform 4.5.31's heap tree (build 23986256) and log each heap's name, own page
+   footprint and used space. Layout as the game's own MemoryHeapPT::GetTotalFootprint (exe+0x3192550) uses it: global
+   heap [exe+0x7DD6D48], vtable exe+0x535B240; getters GetFootprint +0xA0, GetTotalFootprint +0xA8, GetUsedSpace +0xB0,
+   each taking that heap's lock; name at +0x80; heap lock = CRITICAL_SECTION* at +0x98; children are the list whose
+   first entry is [+0x90], whose sentinel is the heap's own +0x80, and whose next link is [child+0x10]. The walk holds
+   each parent's lock while it reads and visits its children, as GetTotalFootprint does, so a child cannot be freed
+   during its visit. Values are copied into a local table under the locks and logged afterwards. */
+#define SFW_MAX 128
+typedef UINT64 (*SfwGetFn)(void *heap);
+typedef struct SfwEntry { UINT64 footprint, total, used; unsigned depth; char name[56]; } SfwEntry;
+typedef struct SfwWalker { unsigned count; SfwEntry *entries; } SfwWalker;
+static void SfwRecord(SfwWalker *w, void *heap, unsigned depth) {
+    if (w->count >= SFW_MAX) return;
+    SfwEntry *e = &w->entries[w->count++];
+    void **vt = *(void ***)heap;
+    e->footprint = ((SfwGetFn)vt[0xA0 / 8])(heap);
+    e->total = ((SfwGetFn)vt[0xA8 / 8])(heap);
+    e->used = ((SfwGetFn)vt[0xB0 / 8])(heap);
+    e->depth = depth;
+    const char *name = *(const char *const *)((const BYTE *)heap + 0x80);
+    unsigned n = 0;
+    /* keep to the exit report's record alphabet (letters, digits, ._?@$#=-), so the lines survive the child's exit */
+    if (name) for (unsigned i = 0; n < sizeof(e->name) - 1 && name[i]; ++i) {
+        const char c = name[i];
+        if (c == '"') continue;
+        const int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '?' || c == '@' || c == '$' || c == '#' || c == '=' || c == '-';
+        e->name[n++] = keep ? c : '_';
+    }
+    e->name[n] = 0;
+}
+static void SfwChildren(SfwWalker *w, BYTE *heap, unsigned depth) {
+    CRITICAL_SECTION *lock = *(CRITICAL_SECTION **)(heap + 0x98);
+    if (!lock || depth > 8) return;
+    EnterCriticalSection(lock);
+    for (BYTE *child = *(BYTE **)(heap + 0x90); child && child != heap + 0x80 && w->count < SFW_MAX; child = *(BYTE **)(child + 0x10)) {
+        SfwRecord(w, child, depth);
+        SfwChildren(w, child, depth + 1);
+    }
+    LeaveCriticalSection(lock);
+}
+static void SfwWalk(const BYTE *image, unsigned seconds, UINT64 uiUsed) {
+    static SfwEntry entries[SFW_MAX];
+    static unsigned walk;
+    void *global = *(void *volatile *)(image + 0x07DD6D48u);
+    char line[200], *out;
+    if (!global || *(const void *const *)global != (const void *)(image + 0x0535B240u)) {
+        out = Hex(Text(line, "asset sfw-skip vtable=0x"), global ? (unsigned long)(*(const ULONG_PTR *)global & 0xFFFFFFFFu) : 0, 8);
+        McEmit(line, out);
+        return;
+    }
+    SfwWalker v = {0, entries};
+    SfwRecord(&v, global, 0);
+    SfwChildren(&v, (BYTE *)global, 1);
+    ++walk;
+    UINT64 restFoot = 0, restUsed = 0; unsigned rest = 0;
+    out = McDec(Text(line, "asset sfw-walk n="), walk);
+    out = McDec(Text(out, " s="), seconds);
+    out = McDec(Text(out, " ui-used-kib="), uiUsed >> 10);
+    out = McDec(Text(out, " heaps="), v.count);
+    out = McDec(Text(out, " global-total-kib="), entries[0].total >> 10);
+    McEmit(line, out);
+    for (unsigned i = 0; i < v.count; ++i) {
+        const SfwEntry *e = &entries[i];
+        if (i && e->footprint < (256u << 10)) { restFoot += e->footprint; restUsed += e->used; ++rest; continue; }
+        out = McDec(Text(line, "asset sfw-heap n="), walk);
+        out = McDec(Text(out, " d="), e->depth);
+        out = McDec(Text(out, " foot-kib="), e->footprint >> 10);
+        out = McDec(Text(out, " used-kib="), e->used >> 10);
+        out = McDec(Text(out, " total-kib="), e->total >> 10);
+        out = Text(Text(out, " name="), e->name);
+        McEmit(line, out);
+    }
+    out = McDec(Text(line, "asset sfw-rest n="), walk);
+    out = McDec(Text(out, " heaps="), rest);
+    out = McDec(Text(out, " foot-kib="), restFoot >> 10);
+    out = McDec(Text(out, " used-kib="), restUsed >> 10);
+    McEmit(line, out);
+}
+#endif
+
 static DWORD WINAPI McWatch(void *unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     mcQueryWs = (McQueryWsFn)(PVOID)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32QueryWorkingSetEx");
     if (!mcQueryWs) mcQueryWs = (McQueryWsFn)(PVOID)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "QueryWorkingSetEx");
     const ULONGLONG start = GetTickCount64();
-    UINT64 lastEmitted = 0, peak = 0;
+    UINT64 lastEmitted = 0, peak = 0, lastUiUsed = 0;
     ULONGLONG lastEmitTick = 0, lastCensus = 0;
     unsigned census = 0;
     while (GetTickCount64() - start < 45ull * 60 * 1000) {
-        SleepEx(2000, FALSE);
+        SleepEx(500, FALSE);
         MEMORYSTATUSEX status = {.dwLength = sizeof(status)};
         if (!GlobalMemoryStatusEx(&status)) continue;
         const UINT64 commit = status.ullTotalPageFile - status.ullAvailPageFile;
         if (commit > peak) peak = commit;
         const ULONGLONG tick = GetTickCount64();
         const UINT64 delta = commit > lastEmitted ? commit - lastEmitted : lastEmitted - commit;
-        if (delta >= (8ull << 20) || tick - lastEmitTick >= 30000) {
-            char line[160], *out = McDec(Text(line, "asset mc-sample s="), (tick - start) / 1000);
+        /* Build 23986256: the Scaleform arena's capacity and requested bytes (see TraceScaleformBudget). */
+        const BYTE *image = (const BYTE *)GetModuleHandleW(NULL);
+        const UINT64 uiUsed = image ? *(volatile const UINT64 *)(image + 0x07B84868u) : 0;
+        const DWORD uiArena = image ? *(volatile const DWORD *)(image + 0x0628E458u) : 0;
+        const UINT64 uiDelta = uiUsed > lastUiUsed ? uiUsed - lastUiUsed : lastUiUsed - uiUsed;
+#ifdef SF_MEMREPORT
+        /* Keep the game's channel 8 (its Scaleform memory report) enabled. */
+        volatile LONG *channels = image ? (volatile LONG *)(image + 0x0772E078u) : NULL;
+        if (channels && !(*channels & 8)) InterlockedOr(channels, 8);
+#endif
+#ifdef SF_HEAPWALK
+        { static UINT64 lastWalkUsed; static ULONGLONG lastWalkTick;
+          const UINT64 walkDelta = uiUsed > lastWalkUsed ? uiUsed - lastWalkUsed : lastWalkUsed - uiUsed;
+          if (image && uiUsed && (walkDelta >= (4ull << 20) || tick - lastWalkTick >= 60000)) {
+              SfwWalk(image, (unsigned)((tick - start) / 1000), uiUsed);
+              lastWalkUsed = uiUsed; lastWalkTick = tick;
+          } }
+#endif
+        if (delta >= (8ull << 20) || uiDelta >= (1ull << 20) || tick - lastEmitTick >= 30000) {
+            char line[200], *out = McDec(Text(line, "asset mc-sample s="), (tick - start) / 1000);
             out = McDec(Text(out, " commit-mib="), commit >> 20);
             out = McDec(Text(out, " peak-mib="), peak >> 20);
             out = McDec(Text(out, " avail-mib="), status.ullAvailPageFile >> 20);
+            out = McDec(Text(out, " ui-used-kib="), uiUsed >> 10);
+            out = McDec(Text(out, " ui-arena-kib="), uiArena >> 10);
             McEmit(line, out);
             lastEmitted = commit;
+            lastUiUsed = uiUsed;
             lastEmitTick = tick;
         }
 #ifndef MC_NO_CENSUS
