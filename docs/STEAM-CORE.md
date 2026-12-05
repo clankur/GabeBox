@@ -55,6 +55,24 @@ The opt-in flag changes one byte of the local, hash-verified `steamclient64.dll`
 
 The runtime report identifies separate factory and pipe stages. A successful factory reports `steam_factory=success` and `steam_factory_code=0`. Direct pipe creation and release report `steam_pipe=open-and-release`. If the direct call returns zero, the probe invokes Steam’s user-and-pipe bootstrap. A signed-out bootstrap reports `steam_bootstrap=success` and `steam_logged_on=no`. The CLI accepts the final checkpoint regardless of the experimental outcome. [Valve factory type](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/tier1/interface.h) · [Valve SDK interface version](https://github.com/ValveSoftware/Proton/blob/proton_11.0/lsteamclient/steamworks_sdk_164/isteamclient.h) · [Steamworks pipe API](https://partner.steamgames.com/doc/api/ISteamClient)
 
+## On-console client download
+
+Published releases carry no Valve files. The Steam host gets Valve’s client on the console instead, the way Steam’s own bootstrapper does. The sign-in page calls `ProbeRunner.PrepareSteamClient()` before it checks for a saved session.
+
+1. **Packaged client.** If `steamclient64.dll` is at the package root, the call returns `packaged`, and the host loads the packaged copies as before. Development layouts from `prepare_big_picture_library` take this path.
+2. **Verified local client.** If `LocalState\ValveClient\1794536281\gabebox-client.txt` names this release and the installed SHA-256 of each library, the call returns `ready`.
+3. **Download.** Otherwise the host downloads five pinned archives from `client-update.akamai.steamstatic.com`, about 150 MB in total. These are `bins_win64`, the three `steamui_websrc` archives and `public_all`. The page shows the percentage received. Each archive must match its pinned size and SHA-256 before it is read. The host extracts only the planned members, checks each member’s CRC-32, and applies the keyboard adaptation described above to `steamclient64.dll`. It requires every library to match its installed pin. Files are written to a `.partial` folder. The marker is written last, and the folder is then renamed into place. An interrupted or failed run leaves no marker and is removed on the next attempt.
+
+The pins and the ZIP, DEFLATE, SHA-256 and CRC-32 code are in the portable [`steam-client-provision.h`](../runtime/steam/steam-client-provision.h). [`tests/steam-client-provision.test.cpp`](../tests/steam-client-provision.test.cpp) tests them with g++. Pass it a local `bins_win64.zip` to check extraction and the keyboard adaptation against the real archive. The Windows half, [`SteamClientProvision.h`](../runtime/steam/SteamClientProvision.h), resolves the client folder for every loader:
+
+- `ProbeNative` loads `steamclient64.dll`, `tier0_s64.dll` and `vstdlib_s64.dll` from the client folder with `LoadLibraryExW` and DLL-directory search.
+- The Big Picture renderer maps `steamui` from the client folder and reads GabeBox’s `bridge.js` from the package.
+- Game processes inherit `XBOX_STEAM_CLIENT_DIR`. [`steam-discovery.c`](../runtime/win32/steam-discovery.c) reads it before falling back to the packaged library.
+
+The report records `steam_client_setup=packaged`, `ready`, `busy` or `failed:<stage>:<HRESULT>`. The stage names the archive: `download:`, `verify:` or `extract:`, followed by the archive name, then `commit`. If the client folder is missing, the renderer reports `valve-client-missing`.
+
+`python3 -m build_tools.package_release check` rejects a package that still holds a Valve library, a file under `ValveClient` other than GabeBox’s `steamui/xbox/bridge.js`, a file matching a pinned Valve digest, a PE image with Valve’s version resource, or a native component without `PrepareSteamClient`.
+
 ## Verify account sign-in prerequisites
 
 Prepare and deploy the current template with `--unicode-keyboard` and a version above the installed Steam Core Probe. The Steam Core package declares the UWP `internetClient` capability. The probe checks Valve’s public connection-manager directory over HTTPS, opens one WSS connection to a Valve server listed there, and closes it. It requests one QR approval challenge directly from Valve and discards the unapproved response. The report contains status and counts. It does not contain challenge URLs, request identifiers, or Steam account credentials. [Valve connection-manager directory](https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets) · [Steam Mobile sign-in](https://store.steampowered.com/mobile)

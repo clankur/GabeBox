@@ -6,6 +6,8 @@ on:
     branches: ['feature/native-steam-big-picture']
     paths: &component_paths
       - 'ui/big-picture-webview/**'
+      - 'runtime/steam/SteamClientProvision.h'
+      - 'runtime/steam/steam-client-provision.h'
       - 'tests/big-picture-webview/**'
       - '.github/workflows/xbox-big-picture-webview.yml'
 

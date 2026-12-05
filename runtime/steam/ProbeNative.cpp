@@ -38,6 +38,7 @@
 #include "SteamLibraryStorage.h"
 #include "SteamCloudRestore.h"
 #include "SteamUserDataRedirect.h"
+#include "SteamClientProvision.h"
 #include "../shared/steam-handoff-control.h"
 #include "../win32/pipeline-cache-format.h"
 #include "steam-download-queue.h"
@@ -301,13 +302,16 @@ static std::wstring SteamCoreResult(std::wstring const& packagePath, winrt::hstr
         result += L"control_load=load-error\r\ncontrol_error=" + Hex(GetLastError()) + L"\r\n";
     }
 
+    const auto clientRoot = steam_client::Root();
+    result += std::wstring(L"steam_client_source=") + (steam_client::Packaged() ? L"package" :
+              clientRoot.empty() ? L"missing" : L"local-state") + L"\r\n";
     for (const auto *file : {L"steamclient64.dll", L"tier0_s64.dll", L"vstdlib_s64.dll"}) {
-        DWORD attributes = GetFileAttributesW((packagePath + file).c_str());
+        DWORD attributes = GetFileAttributesW((clientRoot + file).c_str());
         DWORD error = attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
         result += std::wstring(file) + L"_file_error=" + Hex(error) + L"\r\n";
     }
 
-    HMODULE steam = LoadPackagedLibrary(L"steamclient64.dll", 0);
+    HMODULE steam = steam_client::Load(L"steamclient64.dll");
     if (steam) {
         bool resolved = GetProcAddress(steam, "CreateInterface") != nullptr;
         DWORD error = resolved ? ERROR_SUCCESS : GetLastError();
@@ -320,7 +324,8 @@ static std::wstring SteamCoreResult(std::wstring const& packagePath, winrt::hstr
 
     for (const auto *name : {L"tier0_s64.dll", L"vstdlib_s64.dll",
                              L"keyboard-ansi.dll", L"keyboard-wide.dll"}) {
-        HMODULE dependency = LoadPackagedLibrary(name, 0);
+        const bool valve = std::wstring_view(name).ends_with(L"_s64.dll");
+        HMODULE dependency = valve ? steam_client::Load(name) : LoadPackagedLibrary(name, 0);
         DWORD error = dependency ? ERROR_SUCCESS : GetLastError();
         if (dependency) FreeLibrary(dependency);
         result += std::wstring(name) + L"_load_error=" + Hex(error) + L"\r\n";
@@ -334,8 +339,10 @@ static winrt::Windows::Foundation::IAsyncOperation<bool> IsPinnedSteamImage() {
     using winrt::Windows::Security::Cryptography::CryptographicBuffer;
     using winrt::Windows::Security::Cryptography::Core::HashAlgorithmProvider;
     using winrt::Windows::Storage::FileIO;
-    auto package = winrt::Windows::ApplicationModel::Package::Current();
-    auto image = co_await package.InstalledLocation().GetFileAsync(L"steamclient64.dll");
+    const auto root = steam_client::Root();
+    if (root.empty()) co_return false;
+    auto image = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(
+        winrt::hstring(root + L"steamclient64.dll"));
     auto bytes = co_await FileIO::ReadBufferAsync(image);
     auto hash = HashAlgorithmProvider::OpenAlgorithm(L"SHA256").HashData(bytes);
     auto expected = CryptographicBuffer::DecodeFromHexString(
@@ -430,7 +437,7 @@ static winrt::Windows::Foundation::IAsyncAction SteamRuntime(
     std::wstring report(prefix);
     co_await FileIO::WriteTextAsync(file, winrt::hstring(report + L"status=steam-factory-starting\r\n"));
     std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> module(
-        LoadPackagedLibrary(L"steamclient64.dll", 0), FreeLibrary);
+        steam_client::Load(L"steamclient64.dll"), FreeLibrary);
     if (!module) {
         report += L"steam_factory=reload-error\r\nsteam_factory_error=" + Hex(GetLastError()) + L"\r\n";
         co_await FileIO::WriteTextAsync(file, winrt::hstring(report + complete));
@@ -813,7 +820,7 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> SteamSignIn(
     const auto bootstrapStarted = GetTickCount64();
     auto session = std::make_unique<SteamSignInHandles>();
     auto &handles = *session;
-    auto module = handles.module = LoadPackagedLibrary(L"steamclient64.dll", 0);
+    auto module = handles.module = steam_client::Load(L"steamclient64.dll");
     if (!module) {
         report += L"steam_signin=load-error\r\nsteam_signin_error=" + Hex(GetLastError()) + L"\r\n";
         co_await save(complete);
@@ -4074,6 +4081,14 @@ struct ProbeFactory : winrt::implements<ProbeFactory, winrt::Windows::Foundation
     winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> ResumeSteamBigPictureSignIn(
             winrt::Windows::Storage::StorageFile const& file, winrt::hstring const& prefix) {
         return ::ResumeSteamSignIn(file, prefix, true);
+    }
+
+    winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> PrepareSteamClient() {
+        return steam_client::Prepare();
+    }
+
+    std::uint32_t SteamClientSetupProgress() {
+        return steam_client::Progress();
     }
 
     winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> CompleteSteamCatalog() {
