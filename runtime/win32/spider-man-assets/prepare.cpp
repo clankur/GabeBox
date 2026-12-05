@@ -138,8 +138,8 @@ class File {
 public:
     File(const Path &path, bool write) {
 #ifdef _WIN32
-        handle = CreateFileW(path.c_str(), write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ,
-            write ? 0 : FILE_SHARE_READ, nullptr, write ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        handle = CreateFile2(path.c_str(), write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ,
+            write ? 0 : FILE_SHARE_READ, write ? CREATE_NEW : OPEN_EXISTING, nullptr);
         Require(handle != INVALID_HANDLE_VALUE, "Cannot open file (" + std::to_string(GetLastError()) + ")", write ? 6 : 5);
 #else
         fd = open(path.c_str(), write ? O_RDWR | O_CREAT | O_EXCL : O_RDONLY, 0644);
@@ -221,7 +221,8 @@ private:
 
 bool Exists(const Path &path) {
 #ifdef _WIN32
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
 #else
     struct stat info;
     return stat(path.c_str(), &info) == 0;

@@ -1928,8 +1928,8 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> RunAssetPrepa
     }
     report += L"steam_asset_preparation_ms=" + std::to_wstring(GetTickCount64() - started) + L"\r\n";
     // The generator's last log line names what it did or the first failure.
-    winrt::file_handle journal(CreateFileW((output + L"\\prepare.log").c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    winrt::file_handle journal(CreateFile2((output + L"\\prepare.log").c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, nullptr));
     LARGE_INTEGER size{};
     if (journal && GetFileSizeEx(journal.get(), &size) && size.QuadPart > 0) {
         const LONGLONG tail = size.QuadPart < 512 ? size.QuadPart : 512;
