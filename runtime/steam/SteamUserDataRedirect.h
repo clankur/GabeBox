@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "SteamClientProvision.h"
 #include "steam-userdata-path.h"
 
 // The pinned steamclient64.dll computes its install root in a static
@@ -311,8 +312,9 @@ inline int RebindImports(HMODULE module, ImportHook (&hooks)[Count]) {
 }
 
 // Installs the redirect for a loaded steamclient64.dll. The companion
-// libraries are already loaded as its imports; LoadPackagedLibrary only adds a
-// reference to them for the duration of the rebind.
+// libraries are already loaded as its imports from the same folder, whether
+// that is the package or the LocalState client. Loading them again only adds a
+// reference for the duration of the rebind.
 inline std::wstring InstallRedirect(HMODULE client, std::wstring const& localState) {
     auto& state = State();
     std::lock_guard guard(state.lock);
@@ -357,7 +359,7 @@ inline std::wstring InstallRedirect(HMODULE client, std::wstring const& localSta
     };
     int rebound = RebindImports(client, hooks);
     for (const auto* name : {L"tier0_s64.dll", L"vstdlib_s64.dll"}) {
-        HMODULE companion = LoadPackagedLibrary(name, 0);
+        HMODULE companion = steam_client::Load(name);
         rebound += RebindImports(companion, hooks);
         if (companion) FreeLibrary(companion);
     }

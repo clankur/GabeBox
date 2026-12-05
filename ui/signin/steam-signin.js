@@ -31,7 +31,105 @@
     var originalInputMode = navigator.gamepadInputEmulation;
     if (bigPictureMode && originalInputMode !== undefined) navigator.gamepadInputEmulation = "keyboard";
     var bigPictureStatus;
+    // Valve's Big Picture opens with a boot movie and sound. The renderer starts out
+    // of sight, so once the saved session returns this page plays that movie from the
+    // verified Steam client in its place, and holds the last frame until Big Picture
+    // is shown. The package carries no Valve files: development packages keep the
+    // client in the package, published ones download it to LocalState on first run.
+    var valveClientRelease = "1794536281";
+    var startupMovie, startupMoviePlayed = false;
+    function loadStartupMovie(clientSetup) {
+        if (!bigPictureMode || startupMovie) return startupMovie;
+        try {
+            var layer = document.createElement("div");
+            var video = document.createElement("video");
+            var movie = {layer: layer, video: video, shown: false};
+            layer.id = "big-picture-startup";
+            layer.hidden = true;
+            layer.setAttribute("aria-hidden", "true");
+            video.preload = "auto";
+            movie.started = new Promise(function (resolve) { movie.settle = resolve; });
+            video.addEventListener("playing", function () {
+                if (startupMovie === movie) startupMoviePlayed = true;
+                movie.settle(true);
+            });
+            video.addEventListener("error", function () { movie.settle(false); });
+            // Decoding holds a few hundred MB in this process while Big Picture still
+            // warms up. Keep the final frame as a picture and let the decoder go.
+            video.addEventListener("ended", function () {
+                if (startupMovie !== movie) return;
+                try {
+                    var still = document.createElement("canvas");
+                    still.width = video.videoWidth;
+                    still.height = video.videoHeight;
+                    still.getContext("2d").drawImage(video, 0, 0, still.width, still.height);
+                    layer.appendChild(still);
+                } catch (_) { /* Without the still frame the layer stays black. */ }
+                releaseStartupVideo(movie);
+            });
+            layer.appendChild(video);
+            var downloaded = clientSetup === "ready";
+            var folder = downloaded ? Windows.Storage.ApplicationData.current.localFolder :
+                Windows.ApplicationModel.Package.current.installedLocation;
+            var path = "ValveClient\\" + (downloaded ? valveClientRelease + "\\" : "") +
+                "steamui\\movies\\bigpicture_startup.webm";
+            document.body.appendChild(layer);
+            startupMovie = movie;
+        } catch (_) {
+            return null; // The movie is presentation only. Startup continues without it.
+        }
+        Promise.resolve().then(function () { return folder.tryGetItemAsync(path); }).then(function (file) {
+            if (startupMovie !== movie) return;
+            if (!file || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return movie.settle(false);
+            movie.url = URL.createObjectURL(file);
+            video.src = movie.url;
+            if (movie.shown) playStartupMovie();
+        }).catch(function () { movie.settle(false); });
+        return movie;
+    }
+    function playStartupMovie(clientSetup) {
+        var movie = loadStartupMovie(clientSetup);
+        if (!movie) return;
+        movie.shown = true;
+        movie.layer.hidden = false;
+        if (!movie.url) return;
+        try {
+            var playing = movie.video.play();
+            if (playing && typeof playing.then === "function") playing.then(null, function () { movie.settle(false); });
+        } catch (_) { movie.settle(false); }
+    }
+    function releaseStartupVideo(movie) {
+        try {
+            movie.video.pause();
+            movie.video.removeAttribute("src");
+            movie.video.load();
+        } catch (_) { /* The element is removed regardless. */ }
+        if (movie.video.parentNode) movie.video.parentNode.removeChild(movie.video);
+        if (movie.url) URL.revokeObjectURL(movie.url);
+        movie.url = null;
+    }
+    function stopStartupMovie() {
+        var movie = startupMovie;
+        if (!movie) return;
+        startupMovie = null;
+        movie.settle(false);
+        releaseStartupVideo(movie);
+        if (movie.layer.parentNode) movie.layer.parentNode.removeChild(movie.layer);
+    }
+    // Asked by Valve's renderer at its start: "played" lets it skip its own copy.
+    function startupMovieState() {
+        var movie = startupMovie;
+        if (startupMoviePlayed || !movie || !movie.shown) return Promise.resolve(startupMoviePlayed ? "played" : "none");
+        var timer;
+        var limit = new Promise(function (resolve) { timer = setTimeout(function () { resolve(false); }, 3000); });
+        return Promise.race([movie.started, limit]).then(function () {
+            clearTimeout(timer);
+            return startupMoviePlayed ? "played" : "none";
+        });
+    }
     function showBigPictureStatus(message) {
+        // Any status, or its removal once Big Picture is shown, ends the boot movie.
+        stopStartupMovie();
         if (!bigPictureStatus) {
             bigPictureStatus = document.createElement("p");
             bigPictureStatus.id = "big-picture-status";
@@ -203,6 +301,7 @@
         attempt.done = true;
         clearTimeout(attempt.timer);
         attempt.client.close();
+        stopStartupMovie();
         clearCode();
         cancel.hidden = true;
         rememberRow.hidden = true;
@@ -392,6 +491,7 @@
             "steam_launch_app_id=" + entry.id + "\r\nsteam_launch_backend=" + launch.backend + "\r\n";
         if (recovery) report += "steam_launch_prerequisite_previous_run_id=" + recovery.runId + "\r\n";
         launching = true;
+        stopStartupMovie();
         signOut.disabled = true;
         updateActions();
         downloadStatus.textContent = "Starting " + entry.name + "…";
@@ -529,7 +629,7 @@
             }, function () { restore(); return "failed"; });
         }
         var broker = steamBigPictureBroker.create({
-            current: currentSession, games: games, installedGames: installedGames,
+            current: currentSession, games: games, installedGames: installedGames, startupMovie: startupMovieState,
             steamId: function () { return XboxProbe.Native.ProbeRunner.steamSessionSteamId(); },
             isInstalled: function (game) {
                 return readLocalInstall(game).then(function (local) {
@@ -766,7 +866,7 @@
                 if (attempt.earlyCatalog) attempt.catalogUpdate = completeCatalog(attempt, entries);
                 signin.hidden = true;
                 if (bigPictureMode) {
-                    showBigPictureStatus("Opening Steam Big Picture…");
+                    playStartupMovie(attempt.clientSetup);
                 } else {
                     libraryCount.textContent = entries.length + (entries.length === 1 ? " game" : " games");
                     search.value = "";
@@ -1007,6 +1107,55 @@
         });
     }
 
+    // A published package carries no Valve files. On first launch the native host
+    // downloads Valve's pinned client from Valve's CDN, checks every archive and
+    // library against its SHA-256 pin, and only then exposes it. Development
+    // packages that still carry the client report "packaged" and skip the download.
+    function prepareSteamClient(attempt) {
+        var runner = XboxProbe.Native.ProbeRunner;
+        if (typeof runner.prepareSteamClient !== "function") return true;
+        function show(message) {
+            status.textContent = message;
+            if (bigPictureMode) showBigPictureStatus(message);
+        }
+        var shown = -1;
+        var fileIO = Windows.Storage.FileIO;
+        return fileIO.writeTextAsync(attempt.file, attempt.prefix + "status=steam-client-preparing\r\n").then(function () {
+            // The native operation reports its percentage through a polled
+            // counter; WWAHost never completed a progress-reporting operation.
+            var poll = typeof runner.steamClientSetupProgress === "function" ? setInterval(function () {
+                var percent = runner.steamClientSetupProgress();
+                if (percent === shown || percent <= 0 || percent >= 100) return;
+                shown = percent;
+                show("Downloading Steam from Valve… " + percent + "%");
+            }, 500) : 0;
+            function stop(value) {
+                if (poll) clearInterval(poll);
+                return value;
+            }
+            return runner.prepareSteamClient().then(stop, function (error) {
+                stop();
+                throw error;
+            });
+        }).then(function (result) {
+            if (bigPictureMode) showBigPictureStatus("");
+            attempt.clientSetup = result;
+            attempt.prefix += "steam_client_setup=" + result + "\r\n";
+            if (result === "packaged" || result === "ready") {
+                return fileIO.writeTextAsync(attempt.file, attempt.prefix + "status=steam-session-checking\r\n")
+                    .then(function () { return true; });
+            }
+            finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
+                "steam_client_setup_status=failed");
+            return false;
+        }, function (error) {
+            if (bigPictureMode) showBigPictureStatus("");
+            finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
+                "steam_client_setup=failed" + errorCheckpoint("steam_client_setup_hresult", error));
+            return false;
+        });
+    }
+
     function start(freshCode) {
         if (current && !current.done) return;
         var clock = window.performance && typeof window.performance.now === "function" ?
@@ -1032,7 +1181,13 @@
             attempt.file = file;
             return Windows.Storage.FileIO.writeTextAsync(file, attempt.prefix + "status=steam-session-checking\r\n");
         }).then(function () {
+            return prepareSteamClient(attempt);
+        }).then(function (clientReady) {
+            if (!clientReady || attempt.done) return;
+            status.textContent = "Checking for a saved Steam session…";
             if (freshCode) return;
+            // Have Valve's boot movie ready to start the moment the session returns.
+            loadStartupMovie(attempt.clientSetup);
             try {
                 attempt.startup.mark("cache_check_started");
                 var runner = XboxProbe.Native.ProbeRunner;
@@ -1054,6 +1209,7 @@
             attempt.startup.mark("cache_check_finished");
             if (payload && payload !== "fallback") return finishNative(attempt, payload);
             if (payload === "fallback") attempt.prefix += "steam_session_restore=fallback\r\n";
+            stopStartupMovie();
             return prepareQr(attempt).then(null, function (error) {
                 finish(attempt, "Steam could not prepare an approval code. Try again.",
                     "steam_qr_challenge=failed" + errorCheckpoint("steam_qr_hresult", error));

@@ -31,6 +31,7 @@
 #include "process-failure.h"
 #include "shell-cursor.h"
 #include "store-browser.h"
+#include "../../runtime/steam/SteamClientProvision.h"
 
 using namespace winrt;
 using namespace Windows::ApplicationModel;
@@ -137,6 +138,9 @@ struct View : implements<View, IFrameworkView> {
     std::shared_ptr<steam_document::Owner> document = std::make_shared<steam_document::Owner>();
     std::shared_ptr<SteamUiCloudCache> cloudCache;
     hstring assets;
+    // GabeBox's own adapter scripts stay in the package; Valve's steamui is
+    // served from the verified client, packaged or downloaded to LocalState.
+    hstring extensions;
     bool closed = false;
     explicit View(bool warm, hstring const& owner) : account(owner), warming(warm) {}
     hstring const account;
@@ -938,7 +942,12 @@ struct View : implements<View, IFrameworkView> {
             web = controller.CoreWebView2();
 
             step = L"mapping";
-            assets = Package::Current().InstalledLocation().Path() + L"\\ValveClient\\steamui";
+            extensions = Package::Current().InstalledLocation().Path() + L"\\ValveClient\\steamui";
+            assets = hstring(steam_client::SteamUi());
+            if (assets.empty()) {
+                checkpoint(L"valve-client-missing");
+                co_return;
+            }
             configure(web, true);
             cloudCache = std::make_shared<SteamUiCloudCache>(environment, document);
             cloudCache->install(web);
@@ -993,9 +1002,9 @@ struct View : implements<View, IFrameworkView> {
             checkpoint(step);
             // Document-created scripts also run in new frames. Restrict this
             // adapter to Valve's signed local top-level bootstrap document.
-            auto folder = co_await Windows::Storage::StorageFolder::GetFolderFromPathAsync(assets);
-            auto extensions = co_await folder.TryGetItemAsync(L"xbox");
-            auto extensionFolder = extensions.try_as<Windows::Storage::StorageFolder>();
+            auto folder = co_await Windows::Storage::StorageFolder::GetFolderFromPathAsync(extensions);
+            auto extensionItem = co_await folder.TryGetItemAsync(L"xbox");
+            auto extensionFolder = extensionItem.try_as<Windows::Storage::StorageFolder>();
             hstring adapter;
             if (extensionFolder) {
                 auto item = co_await extensionFolder.TryGetItemAsync(L"bridge.js");

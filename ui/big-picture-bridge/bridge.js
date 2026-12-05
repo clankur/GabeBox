@@ -19,6 +19,9 @@
     let controlsApp = 0;
     let focusStore;
     let cloudBackupApps = new Map();
+    // Whether the account page already played Valve's boot movie. Asked now, long
+    // before Valve's gamepad window first renders and consults its movie hook.
+    let pageStartupMovie;
     const localCloudConfig = xboxLocalCloudCacheReads && typeof xboxNativeWindow !== 'undefined' &&
         xboxNativeWindow.deviceFamily === 'Windows.Xbox';
     // Capture the release's serializer without replacing its entry, routes or modules.
@@ -30,6 +33,7 @@
             require.O(undefined, [3714], () => {
                 installXboxStoreDisabled(require);
                 installXboxCloudBackup(require, send, appId => !activeApp && cloudBackupApps.get(appId));
+                installXboxStartupMovieChoice(require, () => pageStartupMovie === 'played');
             }, 1);
         }
         if (localCloudConfig) {
@@ -114,6 +118,10 @@
                 reject(error);
             }
         });
+    }
+
+    if (xboxSteamReleaseVersion === 1794536281) {
+        send('startup-movie').then(state => { pageStartupMovie = state; }, () => {});
     }
 
     function validId(id) {

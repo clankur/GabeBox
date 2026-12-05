@@ -11,6 +11,19 @@ static bool ReadSetting(LPCWSTR name, LPWSTR value, DWORD capacity) {
     return length && length < capacity;
 }
 
+/* A published GabeBox package carries no Valve files. The host verifies the
+   client it downloaded from Valve into LocalState and names that folder in
+   XBOX_STEAM_CLIENT_DIR. A package that still carries the client loads the
+   packaged copy. */
+static HMODULE LoadSteamClient(void) {
+    static const WCHAR file[] = L"\\steamclient64.dll";
+    WCHAR path[1024];
+    DWORD length = GetEnvironmentVariableW(L"XBOX_STEAM_CLIENT_DIR", path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path) - ARRAYSIZE(file)) return LoadPackagedLibrary(L"steamclient64.dll", 0);
+    for (DWORD index = 0; index < ARRAYSIZE(file); ++index) path[length + index] = file[index];
+    return LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+}
+
 static ULONGLONG ReadNumber(LPCWSTR name) {
     WCHAR value[21];
     if (!ReadSetting(name, value, ARRAYSIZE(value))) return 0;
@@ -150,7 +163,7 @@ DWORD WINAPI XboxSteamInitialize(BOOL retain) {
             !ReadSetting(L"XBOX_STEAM_HANDOFF_HIVE", hivePath, ARRAYSIZE(hivePath)))
         return STEAM_HANDOFF_SDK_REPORT | ERROR_INVALID_DATA;
     DWORD report = STEAM_HANDOFF_SDK_REPORT;
-    HMODULE client = LoadPackagedLibrary(L"steamclient64.dll", 0);
+    HMODULE client = LoadSteamClient();
     DWORD result = WithSteamDiscovery(client, hivePath, &report, InitSteamSdk, retain ? &report : NULL, NULL, retain);
     if (client) FreeLibrary(client);
     /* Steam publishes the controllers it virtualizes for SDL titles to ignore when the SDK
@@ -294,7 +307,7 @@ static int InvokeGameSdk(GameSdkCall *call, const char *symbol, const char *trac
             call->entry = GetProcAddress(call->sdk, symbol);
             call->lastError = call->entry ? before : GetLastError();
             if (call->entry) {
-                HMODULE client = LoadPackagedLibrary(L"steamclient64.dll", 0);
+                HMODULE client = LoadSteamClient();
                 discovery = WithSteamDiscovery(client, hivePath, &report, CallGameSdk, call, &cleanup, FALSE);
                 // If discovery is unavailable, preserve the original SDK's decision.
                 if (!(report & STEAM_HANDOFF_SDK_DISCOVERY)) CallGameSdk(&report, call);

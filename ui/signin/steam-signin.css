@@ -89,3 +89,12 @@ html[data-steam-big-picture="true"] #sdl-game:not([data-hosted-keyboard-controls
 html[data-steam-big-picture="true"] #sdl-game:not([data-hosted-keyboard-controls]) #sdl-text,
 html[data-steam-big-picture="true"] #xcom-game > button { display: none !important; }
 #big-picture-status { padding: 10vh 6vw; }
+/* Valve's boot movie replaces the page while Big Picture starts behind it. Black,
+   like the app's splash screen, before the first frame or without the movie. */
+#big-picture-startup {
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 5;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; background: #0B0B0B; cursor: none;
+}
+/* Fill the width like Valve's object-fit: cover, which the console showed pillarboxed
+   on a video. The 16:10 movie overflows the 16:9 screen evenly. */
+#big-picture-startup video, #big-picture-startup canvas { flex: none; width: 100%; height: auto; }
