@@ -11,6 +11,10 @@ name: GabeBox release assets
 on:
   release:
     types: [published]
+  pull_request:
+    paths:
+      - 'build_tools/package_release.py'
+      - '.github/workflows/gabebox-release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -18,15 +22,61 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: gabebox-release-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  assets:
+  # On a pull request, assemble a stub package that declares the same two
+  # frameworks as the release manifest, using the runner's real framework
+  # packages. This checks the runner paths and versions without a release.
+  frameworks:
+    if: github.event_name == 'pull_request'
     runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble a stub release with the runner's frameworks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'gabebox-frameworks'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $stub = @'
+          import sys, zipfile
+          ms = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          deps = (("Microsoft.VCLibs.140.00.UWPDesktop", "14.0.33321.0"), ("Microsoft.VCLibs.140.00", "14.0.33519.0"))
+          manifest = ('<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">'
+                      '<Identity Name="Stub" Publisher="CN=Stub" Version="1.0.0.0" ProcessorArchitecture="x64" />'
+                      '<Dependencies>' + "".join(f'<PackageDependency Name="{n}" Publisher="{ms}" MinVersion="{v}" />'
+                                                 for n, v in deps) + '</Dependencies></Package>')
+          with zipfile.ZipFile(sys.argv[1], "w") as package:
+              package.writestr("AppxManifest.xml", manifest)
+              package.writestr("AppxSignature.p7x", b"stub")
+              package.writestr("XboxProbe.Native.winmd", b"MZ PrepareSteamClient\0")
+              package.writestr("ValveClient/steamui/xbox/bridge.js", "")
+          '@
+          Set-Content -Path "$work/stub.py" -Value $stub
+          python "$work/stub.py" "$work/stub.appx"
+          Set-Content -Path "$work/stub.cer" -Value 'stub'
+          $sdks = "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs"
+          $arguments = @('-m', 'build_tools.package_release', 'assemble', "$work/stub.appx", "$work/stub.cer", "$work/release")
+          foreach ($name in 'Microsoft.VCLibs.x64.14.00.appx', 'Microsoft.VCLibs.x64.14.00.Desktop.appx') {
+            $found = @(Get-ChildItem $sdks -Recurse -Filter $name | Where-Object { $_.FullName -match '\\Retail\\x64\\' })
+            if ($found.Count -ne 1) { throw "Expected one retail x64 $name on the runner." }
+            Write-Host $found[0].FullName
+            $arguments += @('--dependency', $found[0].FullName)
+          }
+          python @arguments
+          if ($LASTEXITCODE) { throw 'The runner frameworks do not satisfy the release manifest.' }
+          Get-Content "$work/release/SHA256SUMS"
+
+  assets:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2022
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
