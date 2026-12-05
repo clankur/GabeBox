@@ -220,13 +220,19 @@ jobs:
           $inputs = Get-Content (Join-Path $env:RUNNER_TEMP 'gabebox-layout\build-inputs.txt') -Raw
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           # Parenthesize the concatenation: a comma binds tighter than +.
+          # Short notes: install pointer and status up top, build inputs folded away.
+          # --generate-notes appends the merged pull requests.
           $text = @(
-            ('Built by the [GabeBox release workflow](' + "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" + ').'),
-            'This draft has not been verified on a console yet.',
+            'GabeBox for the Steam games you already own, on Xbox in Developer Mode. **[Install guide](https://github.com/clankur/GabeBox/blob/main/docs/INSTALL.md)**',
+            '',
+            ('Download `GabeBox_' + $env:VERSION + '_x64.zip`, add the APPX with both `Microsoft.VCLibs` packages in Device Portal, and set **App type** to **Game**. Not yet verified on a console.'),
+            '',
+            ('<details><summary>Build inputs (<a href="' + "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" + '">run</a>)</summary>'),
             '',
             '```',
             $inputs.TrimEnd(),
-            '```'
+            '```',
+            '</details>'
           ) -join "`n"
           [IO.File]::WriteAllText($notes, $text + "`n")
           $release = Join-Path $env:RUNNER_TEMP 'gabebox-package\release'
