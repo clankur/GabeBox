@@ -31,6 +31,9 @@
 #include "sha256.h"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 typedef std::wstring Path;
 #define P(text) L##text
