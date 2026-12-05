@@ -2014,6 +2014,44 @@ The title cannot be counted yet.
 - **DRS Off is the trigger, on either loader.** Crowd alone survived on both `68a5c545` and `c6b50df7`. DRS Off alone crashed in every run. ft1 and ft2 both included DRS Off.
 - **Profile 2 starts a new game.** Profile 2 (0%) opens the difficulty and "Before You Start" flow, which explains ctl1's apartment scene. Profile 1 (1%) resumes inside Fisk Tower.
 
+#### Fix: give the UI arena back its game-defined size (December 5)
+
+**Cause.** The crash is our recipe's UI budget, not a game or Xbox defect. The base recipe cuts the Scaleform arena from the game's 188 MiB to 96 MiB. Changing DRS at the main menu and then loading the world needs more than that:
+- the settings pages leave about 27 MiB live in `UIManagerAS3` and the global heap (see the heap walks below);
+- the world load adds the HUD movies;
+- the arena then fills, and the AS3 VM writes through an unchecked null `Alloc` result.
+
+Whether that memory is collectable garbage was tested twice; ml1 shows it is live:
+- **ml1** (`1.1.63231.0`) gave the root movie the limit a stock-arena game would set (0.35 × 96 MiB instead of 0.7 × 96 MiB, one `mulss` operand at RVA `0x1D28B64`). `UIManagerAS3` grew past it anyway, from 34.7 to 39.4 MiB used, and the load crashed at the same site.
+- **gc1** (`1.1.63230.0`) made the arena failure path's own call `[exe+0x7BE3E00]->vtbl[0x188](movie, 2)` from the loader thread. The call never returned, so it gives no answer.
+
+**Fix.** The selected profile overlay `scaleform-arena-game-default-overlay.json` restores the game's own bytes at the two offsets the base recipe's arena entries patch:
+- `8b1d8223d605` at file offset 30563628 reads the `GUI` config size;
+- `48c7450800000002` at 30563778 restores the 32 MiB `HeapDesc.Limit`.
+
+The merge replaces the base recipe's entries at those offsets. The recipe built from `play-build.json` (`535ea26d`) is byte-identical to the one st1 ran.
+
+| Run | Package | Route | Result |
+| --- | --- | --- | --- |
+| st1 | `1.1.63233.0` (heap-walk loader `7a2c1dbb`, recipe `535ea26d`) | Profile 1 → Settings → Display and Graphics → DRS Off, applied → Continue | Loaded into Fisk Tower gameplay and still running at C+60 s and after. Arena capacity 192,384 KiB; in use peaked at 106,791 KiB, beyond the old 96 MiB. The lowest commit headroom was 564 MiB (644 MiB settled). 30 s from 14:22:04Z: 59.93 FPS, lowest second 59, p99 19.0 ms, worst 19.8 ms, 0 frames over 33 ms, all shared GPU textures. The game log: `Resolution: 1280x720`, `Dynamic resolution FPS target: 0`, `Upscale method: None`. |
+
+Saves were restored after the run (ALL-OK). Leaving the settings pages writes the profile (`[Save] Request save type 0`), and the world load autosaves, so every run of this route needs the restore.
+
+Play packages for verification: `1.1.63234.0`, `1.1.63235.0` and `1.1.63236.0` (play loader `79c3e2e7`, recipe `535ea26d`, window `95c18387`).
+
+**Independent verification (vf1–vf3).** A separate verifier agent (`xbox-game-verify`) took lease #292 (14:27–14:50Z). It unpacked the three packages and confirmed their hashes. It also parsed the recipe and confirmed the game's own bytes at both offsets. Then it ran:
+
+| Run | Package | Route | Result |
+| --- | --- | --- | --- |
+| vf1 | `1.1.63234.0` | DRS 30 → Off at the menu, applied → Continue at 14:31:58Z | Fisk Tower gameplay, still running about C+5 min; 0 `Unhandled exception`. Arena 192,384 KiB; peak in use 106,880 KiB (above 98,304 from loader s=189); lowest commit headroom 634 MiB. 30 s from 14:34:10Z: 59.967 FPS, lowest second 59, worst 19.67 ms, 0 frames over 33 ms, all shared GPU textures. The right stick turned the camera, and `inspect-input` showed serial 154 acknowledged. |
+| vf2 | `1.1.63235.0` | DRS 30 → 45 and Crowd Density Low → Medium at the menu → Continue at 14:41:43Z | Fisk Tower gameplay, still running at C+102 s; peak in use 107,575 KiB; lowest headroom 626 MiB; 59.933 FPS, lowest second 59 |
+| vf3 | `1.1.63236.0` | Profile 2 → Continue (opening cutscene) | Running at every check through C+185 s; 0 `DEVICE_HUNG`; `icb-install value=0` |
+
+- **Saves.** Restored after every run; the final check was ALL-OK.
+- **Measurement artifact.** Each Device Portal screenshot causes a 500–570 ms presenter gap, so the frame windows above contain no screenshots.
+- **Not covered.** Audio, save and reload, and return to the library. The evidence covers one title.
+- **Open.** Wavy building facades in the dive shot (vf3, `c165`) are the open rippled-facade issue recorded under issue #99.
+
 #### Cause: the Scaleform UI arena runs out during the world load
 
 The play loader now samples two counters every 0.5 s: the UI arena's live bytes (`exe+0x7B84868`, maintained by the arena's Alloc and Free at `exe+0x1D22EB0` and `exe+0x1D22F50`) and its capacity (`exe+0x628E458`).
@@ -2032,7 +2070,7 @@ drs4, by time after the loader started:
 
 - **What fails.** The faulting sites (`0x3549495`, `0x34CE5B2`, ft2's `0x3529A2A`) all write through the result of Scaleform's global heap `Alloc` (`[exe+0x7DD6D48]`, vtable +0x70) without checking it. In `0x3549410`, for example, a hash table grows by `24 × buckets + 16` bytes. The stack overflows (ft1, drs2) come from the same VM during the same load.
 - **The arena is fixed by design.** It is the global heap's only system allocator, with no fallback to system memory. On failure, Alloc runs the game's own Scaleform memory report and a forced garbage collection (`exe+0x1D28FE0`, `exe+0x1D294B0`), then retries once.
-- **Size settings.** The stock arena is 48 MiB, from the game's `GUI` configuration (`exe+0x7A88AB4`), and the heap's `HeapDesc.Limit` is 32 MiB. The recipe's `scaleform-arena-96mib` entries raise both to 96 MiB.
+- **Size settings.** The game's own arena is 188 MiB (`0x2F000` KiB, the `GUI` configuration's `ScaleformMemory` at `exe+0x7A88AB4`, in KiB), less a 128 KiB reserve: capacity 192,384 KiB; the global heap's `HeapDesc.Limit` is 32 MiB. The base recipe's `scaleform-arena-96mib` entries replace both with 96 MiB, which halves the arena. (Earlier lines here called 48 MiB the stock size. That was this project's own cut, from build `.245`, which "lowered … the Scaleform pool to 48 MiB" for commit headroom; `.302`–`.315` then raised it back in steps to 96 MiB.)
 - **Why only DRS Off crashes.** The Crowd runs visited the same settings pages but stayed under the limit. Why the DRS change adds more during the load than a Crowd change is not yet measured.
 - **Where the arena goes (hw2, hw3).** Heap walks on `1.1.63228.0` and `1.1.63229.0` (play loader with `-DSF_HEAPWALK`; `4b02aa7f`, then `53ec9a6b` with report-safe names), on the DRS-Off route with Profile 1. Used KiB per heap:
 
@@ -2049,8 +2087,8 @@ drs4, by time after the loader started:
   - hw2 faulted about 8 s after Continue with `0xC00000FD` (stack overflow); hw3 with a near-null write at `exe+0x363E30B`.
   - Both runs autosaved during the load (`[Save] Request save type 2`), which changed `slot0` and the user prefs. Both were restored (ALL-OK). Any run of this route needs the restore.
   - The display page sees one fake 1280×720 monitor (`[Render] Fake monitor used (1280x720)`), so an inflated mode list does not explain the growth.
-  - **Next:** check whether the held objects are live or uncollected garbage. Force the game's AS3 collection at the menu after the settings pages and walk again, after confirming the collection entry point in the disassembly.
-- **The 48 MiB size is the game's own data, not a platform tier.** The arena size is the `ScaleformMemory` field of the reflected `GUI` configuration. Its sibling fields include `MeshCacheMaxSize`, the `GlyphCache*` sizes and `FontUseSystemFont`. The structure is in `.bss` and is filled from configuration data at startup. No code path picks it by RAM or GPU. Whether a Windows PC also passes 48 MiB after the settings pages is not measured: no PC baseline exists.
+  - The held objects are live (ml1): see "Fix: give the UI arena back its game-defined size" above.
+- **The arena size is the game's own data, not a platform tier.** The arena size is the `ScaleformMemory` field of the reflected `GUI` configuration. Its sibling fields include `MeshCacheMaxSize`, the `GlyphCache*` sizes and `FontUseSystemFont`. The structure is in `.bss` and is filled from configuration data at startup. No code path picks it by RAM or GPU. Whether a Windows PC also passes 48 MiB after the settings pages is not measured: no PC baseline exists.
 - **The settings pages load no new movie.** With the game's UI log channel on (sf1, channel 8), every movie load prints `ScaleformLoader::CacheMovie` or `OpenFile`, and each cached file prints an `INCREF`/`DECREF`:
   - the boot caches the HUD, pause, popup and RTT movies (24 MiB);
   - the main menu opens `LobbyShell.gfx` and `lobby/Title.gfx` (36 MiB);
