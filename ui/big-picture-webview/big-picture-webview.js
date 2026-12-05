@@ -68,7 +68,7 @@
         var storeJsStages = [];
         var file, report = Promise.resolve();
         var messages = [], last = "", servedGames, rendererError, rendererErrorLatest, rendererErrors = 0, surfaceState, startupRoute, popupPhase, captures = {}, memory = {}, gameFrames = {};
-        var surfaceSizing = "", startupMovieOverride = "";
+        var surfaceSizing = "", startupMovieOverride = "", startupMoviePage = "";
         var startupServices = {}, startupCloudReads = {};
         var warmReport = "", memoryRequest = "", triedMemory = false;
         var warming = false, warmStarted = 0, warmProgress = 0, warmSwitch = false;
@@ -113,6 +113,7 @@
                 (servedGames === undefined ? "" : "owned_games_served=" + servedGames + "\r\n") +
                 (warmReport ? "warmup=" + warmReport + "\r\n" : "") +
                 (startupMovieOverride ? "startup_movie_override_js=" + startupMovieOverride + "\r\n" : "") +
+                (startupMoviePage ? "startup_movie_page=" + startupMoviePage + "\r\n" : "") +
                 (Object.keys(startupServices).length ? "startup_service_elapsed_ms=" + Object.keys(startupServices).map(function (key) {
                     return key + ":" + startupServices[key];
                 }).join(",") + "\r\n" : "") +
@@ -545,7 +546,12 @@
             else if (request.method === "session") action = function () { return broker.session(); };
             // Whether the account page played Valve's boot movie, so Valve skips its own copy.
             else if (request.method === "startup-movie") action = function () {
-                return typeof broker.startupMovie === "function" ? broker.startupMovie() : "none";
+                return Promise.resolve(typeof broker.startupMovie === "function" ? broker.startupMovie() : "none")
+                    .then(function (state) {
+                        startupMoviePage = state === "played" ? "played" : "none";
+                        record(last, true);
+                        return startupMoviePage;
+                    });
             };
             else if (request.method === "cloud-backup-status" || request.method === "cloud-backup-download" ||
                      request.method === "cloud-backup-restore") {

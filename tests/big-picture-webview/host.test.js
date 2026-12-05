@@ -143,6 +143,7 @@ test("the hidden renderer learns during warmup whether the account page played t
         app.incoming.push(JSON.stringify({id: 1, method: "startup-movie"}));
         await app.advance("document-loaded");
         assert.deepEqual(app.replies.find(reply => reply.id === 1), {id: 1, result: expected});
+        assert.match(app.reports.at(-1), new RegExp("^startup_movie_page=" + expected + "\\r$", "m"));
     }
 });
 
