@@ -3,9 +3,10 @@
 A release is built from a published base with no per-game files, so each title's
 build-matched profile has to be added again on every build. profiles/release-titles.json
 declares the titles. For each one it names the build, the checked-in profile directory, whether
-the title uses the shared offscreen presenter, and the files generated from the publisher's
-executable for that exact build (import recipes). The generated files are not checked in: they
-come from a separate title-data directory and must match the SHA-256 the manifest pins.
+the title uses the shared offscreen presenter, and the files generated from the publisher's files
+for that exact build: import recipes (generated) and files its adapters read from the package root
+(assets). They are not checked in: they come from a separate title-data directory and must match
+the SHA-256 the manifest pins.
 
 The Java-hosted Slay the Spire adapter is built from source by the release workflow and staged
 with stage_slay_host.
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "profiles/release-titles.json"
 APP_ID = re.compile(r"[1-9][0-9]{0,7}")
 BUILD_ID = re.compile(r"[1-9][0-9]{0,19}")
+ASSET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}\.dxil")
 GENERATED_NAME = re.compile(r"steam-win32-shadow-(?P<app>[1-9][0-9]{0,7})(?:-[a-z0-9-]{1,24})?\.xwp")
 
 SLAY_APP = "646570"
@@ -70,7 +72,34 @@ def read_manifest(path=MANIFEST):
             match = GENERATED_NAME.fullmatch(name)
             if not match or match["app"] != app or not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
                 raise ValueError(f"Invalid generated file pin for {app}: {name}")
+        assets = title.get("assets", {})
+        if not isinstance(assets, dict) or any(
+                not ASSET_NAME.fullmatch(name) or not re.fullmatch(r"[0-9a-f]{64}", str(digest))
+                for name, digest in assets.items()):
+            raise ValueError(f"Invalid package asset pin for {app}.")
+    assets = [name for title in titles for name in title.get("assets", {})]
+    if len(assets) != len(set(assets)):
+        raise ValueError("Each package asset belongs to one release title.")
     return titles
+
+
+def pins(title):
+    """Every title-data file of a title: its import recipes and its package assets."""
+    return {**title["generated"], **title.get("assets", {})}
+
+
+def verified(title_data, name, digest):
+    file = title_data / name
+    if not file.is_file() or sha256(file) != digest:
+        raise ValueError(f"Title data {name} is missing or differs from its pinned SHA-256.")
+    return file
+
+
+def stage_assets(layout, titles, title_data):
+    """Copy each title's pinned package assets (files its adapters read from the package root)."""
+    for title in titles:
+        for name, digest in sorted(title.get("assets", {}).items()):
+            shutil.copyfile(verified(Path(title_data), name, digest), layout / name)
 
 
 def assemble_profiles(titles, title_data, work, root=ROOT):
@@ -95,10 +124,7 @@ def assemble_profiles(titles, title_data, work, root=ROOT):
             if file.is_file() and file.name.startswith("steam-win32-") and not file.name.endswith(".xwp"):
                 shutil.copyfile(file, target / file.name)
         for name, digest in title["generated"].items():
-            file = title_data / name
-            if not file.is_file() or sha256(file) != digest:
-                raise ValueError(f"Title data {name} is missing or differs from its pinned SHA-256.")
-            shutil.copyfile(file, target / name)
+            shutil.copyfile(verified(title_data, name, digest), target / name)
         if title.get("source_profile"):
             # prepare_layout stages it as the title's source fingerprint list.
             shutil.copyfile(root / title["source_profile"], target / f"steam-win32-source-{app}.json")
@@ -149,7 +175,7 @@ def required_members(titles=None):
     names = {f"steam-sdl-host-{SLAY_APP}.txt", "slay-live-host.txt", *SLAY_RUNTIME, *SLAY_TEMPLATE}
     for title in titles:
         app = title["app_id"]
-        names.update((f"steam-win32-shadow-{app}.txt", *title["generated"]))
+        names.update((f"steam-win32-shadow-{app}.txt", *pins(title)))
         adapters = ROOT / title["profile"] / f"steam-win32-adapters-{app}.json"
         if adapters.is_file():
             names.update(json.loads(adapters.read_text(encoding="utf-8"))["required_adapters"])
@@ -171,7 +197,7 @@ def pack_title_data(source, output, titles=None):
         raise FileExistsError(f"Use a new output file: {output}")
     with tarfile.open(output, "x", format=tarfile.PAX_FORMAT) as archive:
         for title in titles:
-            for name, digest in sorted(title["generated"].items()):
+            for name, digest in sorted(pins(title).items()):
                 file = source / name
                 if not file.is_file() or sha256(file) != digest:
                     raise ValueError(f"{name} is missing or differs from its pinned SHA-256.")
@@ -186,15 +212,15 @@ def unpack_title_data(archive_path, output, titles=None):
     """Extract only the pinned generated files from a title-data tar and verify each one."""
     import tarfile
     titles = read_manifest() if titles is None else titles
-    pins = {name: digest for title in titles for name, digest in title["generated"].items()}
+    expected = {name: digest for title in titles for name, digest in pins(title).items()}
     output.mkdir(parents=True)
     with tarfile.open(archive_path) as archive:
         for member in archive.getmembers():
-            if member.name not in pins or not member.isfile():
+            if member.name not in expected or not member.isfile():
                 continue
             with archive.extractfile(member) as stream, (output / member.name).open("xb") as target:
                 shutil.copyfileobj(stream, target)
-    for name, digest in pins.items():
+    for name, digest in expected.items():
         if not (output / name).is_file() or sha256(output / name) != digest:
             raise ValueError(f"The title data has no verified {name}.")
 

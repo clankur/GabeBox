@@ -50,9 +50,9 @@ env:
   BASE_TAG: gabebox-v1.1.0.0
   BASE_ASSET: GabeBox_1.1.0.0_x64.appx
   # Import recipes generated from each title's executable (build_tools/release_titles.py pack).
-  TITLE_DATA_TAG: gabebox-title-data-1
-  TITLE_DATA_ASSET: gabebox-title-data-1.tar
-  TITLE_DATA_SHA256: ba0644c296bac0c04be218343b3856636d08f4ad6c3f4b7ec8bb45ad277307c5
+  TITLE_DATA_TAG: gabebox-title-data-2
+  TITLE_DATA_ASSET: gabebox-title-data-2.tar
+  TITLE_DATA_SHA256: bfdb53c9fabbbf5cf13f4231c11dd7067deda79eea345bdd08335791b54f038c
 
 jobs:
   probe:

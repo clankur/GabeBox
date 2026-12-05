@@ -210,6 +210,8 @@ def prepare_layout(base, host_artifact, layout, version, archive_cache, session_
             stage_win32_trial_profiles(staged, win32_trial_profiles, package, win32_source_profiles)
             if slay_runtime is not None:
                 release_titles.stage_slay_host(staged, slay_runtime, package)
+        if release_title_data is not None:
+            release_titles.stage_assets(staged, titles, Path(release_title_data))
         for name in ("xbox-network.js", "xbox-system-mode.js", "steam-signin.js", "steam-signin.css", "steam-game-launch.js", "steam-cloud.js", "steam-sdl-host.js",
                      "steam-sdl-native-view.js", "steam-sdl-gamepad.js", "steam-big-picture-broker.js"):
             shutil.copyfile(SIGNIN / name, staged / name)

@@ -57,6 +57,20 @@ class ReleaseTitlesTest(unittest.TestCase):
         spider = next(entry for entry in release_titles.read_manifest() if entry["app_id"] == "1817070")
         self.assertIn("XboxWin32SpiderTrace.dll", release_titles.required_members([spider]))
 
+    def test_stages_pinned_package_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "data").mkdir()
+            (tmp / "layout").mkdir()
+            (tmp / "data" / "owned-compression-0.dxil").write_bytes(b"dxil")
+            entry = {**title(None, b"x"), "assets": {"owned-compression-0.dxil": hashlib.sha256(b"dxil").hexdigest()}}
+            release_titles.stage_assets(tmp / "layout", [entry], tmp / "data")
+            self.assertEqual((tmp / "layout" / "owned-compression-0.dxil").read_bytes(), b"dxil")
+            self.assertIn("owned-compression-0.dxil", release_titles.required_members([entry]))
+            (tmp / "data" / "owned-compression-0.dxil").write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                release_titles.stage_assets(tmp / "layout", [entry], tmp / "data")
+
     def test_rejects_profile_for_another_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
