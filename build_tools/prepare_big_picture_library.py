@@ -14,6 +14,7 @@ from build_tools.appx import APPX_FOOTPRINT
 from build_tools.bundle_big_picture import bundle
 from build_tools.paths import BRAND_ASSETS, DOS_RUNTIME, SIGNIN
 from build_tools.presenter import stage_native_presenter
+from build_tools import release_titles
 from build_tools.stage_mesa_uwp import stage_mesa_runtime
 from build_tools.stage_pinned_client import stage_client
 from build_tools.stage_primary import stage_primary
@@ -162,7 +163,7 @@ def prepare_layout(base, host_artifact, layout, version, archive_cache, session_
                    dwarf_sdl=None, shared_sdl=None, library_inventory=False, surfaceless_profiles=(),
                    win32_trial_profiles=(), migrate_legacy_library=False,
                    early_library_reveal=False, win32_source_profiles=(), play_installed_app_id=None,
-                   mesa_runtime=None):
+                   mesa_runtime=None, release_title_data=None, slay_runtime=None):
     if (primary_xaml is None) != (primary_checksum is None):
         raise ValueError("Supply both --primary-xaml and --primary-checksum.")
     if early_library_reveal and primary_xaml is None:
@@ -174,6 +175,12 @@ def prepare_layout(base, host_artifact, layout, version, archive_cache, session_
     with TemporaryDirectory(dir=layout.parent) as temp:
         staged = Path(temp) / "layout"
         staged.mkdir()
+        if release_title_data is not None:
+            titles = release_titles.read_manifest()
+            title_surfaceless, title_trials = release_titles.assemble_profiles(
+                titles, Path(release_title_data), Path(temp) / "release-titles")
+            surfaceless_profiles = [*title_surfaceless, *surfaceless_profiles]
+            win32_trial_profiles = [*title_trials, *win32_trial_profiles]
         release_layout(base, staged, version)
         if mesa_runtime is not None:
             # Without it the base package keeps its prebuilt Mesa UWP 34732bb runtime.
@@ -201,6 +208,8 @@ def prepare_layout(base, host_artifact, layout, version, archive_cache, session_
             stage_session_component(staged, package)
             stage_stardew_startup_hook(staged, package)
             stage_win32_trial_profiles(staged, win32_trial_profiles, package, win32_source_profiles)
+            if slay_runtime is not None:
+                release_titles.stage_slay_host(staged, slay_runtime, package)
         for name in ("xbox-network.js", "xbox-system-mode.js", "steam-signin.js", "steam-signin.css", "steam-game-launch.js", "steam-cloud.js", "steam-sdl-host.js",
                      "steam-sdl-native-view.js", "steam-sdl-gamepad.js", "steam-big-picture-broker.js"):
             shutil.copyfile(SIGNIN / name, staged / name)
@@ -260,13 +269,18 @@ def main():
     parser.add_argument("--mesa-runtime", nargs=2, metavar=("ARTIFACT", "SUMS_SHA256"),
                         help="replace the base package's prebuilt Mesa UWP runtime with a pinned "
                              "xbox-mesa-uwp workflow artifact")
+    parser.add_argument("--release-titles", type=Path, metavar="TITLE_DATA",
+                        help="stage every title in profiles/release-titles.json, with its generated recipes "
+                             "from this directory")
+    parser.add_argument("--slay-sdl-host", type=Path, metavar="RUNTIME",
+                        help="stage the hosted Slay the Spire player from the built Java runtime directory")
     args = parser.parse_args()
     prepare_layout(args.base, args.host_artifact, args.layout, args.version, args.archive_cache,
                    args.session_artifact, args.session_checksum, args.presenter_artifact, args.presenter_checksum,
                    args.primary_xaml, args.primary_checksum, args.dwarf_sdl, args.shared_sdl, args.library_inventory,
                    args.surfaceless_profile, args.win32_trial_profile,
                    args.migrate_legacy_library, args.early_library_reveal, args.win32_source_profile,
-                   args.play_installed_app_id, args.mesa_runtime)
+                   args.play_installed_app_id, args.mesa_runtime, args.release_titles, args.slay_sdl_host)
 
 
 if __name__ == "__main__":

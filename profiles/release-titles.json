@@ -1,0 +1,37 @@
+{
+  "description": "Titles every GabeBox release carries (build_tools/release_titles.py). Each entry pins the Steam build, the checked-in profile and the import recipes generated from the publisher's executable for that build with build_tools.redirect_pe_imports --recipe. The recipes are published as the title-data release asset named in .github/workflows/gabebox-build.yml.",
+  "titles": [
+    {
+      "app_id": "1145360",
+      "name": "Hades",
+      "build": "10929685",
+      "profile": "profiles/1145360-10929685",
+      "surfaceless": true,
+      "generated": {
+        "steam-win32-shadow-1145360.xwp": "c745f2cdd9f08d627b2ba46cfdf3f20cab5d334cdc2550d944790383619cba82",
+        "steam-win32-shadow-1145360-launcher.xwp": "9c1f0dc8b42114f15e5c580dc5b85a5ed601d48ff48da97122014905080a1c06"
+      }
+    },
+    {
+      "app_id": "2868840",
+      "name": "Slay the Spire 2",
+      "build": "26655341",
+      "profile": "profiles/2868840/26655341",
+      "surfaceless": true,
+      "generated": {
+        "steam-win32-shadow-2868840.xwp": "a12062e18d728e55b6a6cce097c8282f87bb9b25165d43d44880123d8816693b",
+        "steam-win32-shadow-2868840-coreclr.xwp": "863056c7082ab8e47288a0c440ba1253b5acdd56e11e42b84679c846848ecc00"
+      }
+    },
+    {
+      "app_id": "427520",
+      "name": "Factorio",
+      "build": "26700955",
+      "profile": "profiles/427520-26700955",
+      "surfaceless": true,
+      "generated": {
+        "steam-win32-shadow-427520.xwp": "a2df0e37acc15e40a5a0321c1e3716399c16692315a9f4a0295453da61bea787"
+      }
+    }
+  ]
+}
