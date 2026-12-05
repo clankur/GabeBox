@@ -151,14 +151,24 @@ inline std::wstring Hex(std::int32_t code) {
     return text;
 }
 
-// Returns "packaged", "ready", "busy" or "failed:<stage>:<HRESULT>". Progress
-// is a percentage of the archive bytes received from Valve.
-inline winrt::Windows::Foundation::IAsyncOperationWithProgress<winrt::hstring, std::uint32_t> Prepare() {
+inline std::atomic<std::uint32_t>& ProgressValue() {
+    static std::atomic<std::uint32_t> value{0};
+    return value;
+}
+
+// Percentage of the archive bytes received from Valve by the current or last
+// Prepare() call. The sign-in page polls it: on Xbox, WWAHost never delivered
+// the completion of an IAsyncOperationWithProgress returned by this component,
+// while plain IAsyncOperation results arrive as usual.
+inline std::uint32_t Progress() { return ProgressValue().load(); }
+
+// Returns "packaged", "ready", "busy" or "failed:<stage>:<HRESULT>".
+inline winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> Prepare() {
     using namespace winrt::Windows::Web::Http;
     using winrt::Windows::Storage::Streams::Buffer;
     using winrt::Windows::Storage::Streams::InputStreamOptions;
     static std::atomic_flag running;
-    auto progress = co_await winrt::get_progress_token();
+    auto progress = [](std::uint32_t percent) { ProgressValue().store(percent); };
     co_await winrt::resume_background();
     if (Packaged()) co_return L"packaged";
     if (Ready()) {
@@ -170,6 +180,7 @@ inline winrt::Windows::Foundation::IAsyncOperationWithProgress<winrt::hstring, s
     struct Release {
         ~Release() { running.clear(); }
     } release;
+    progress(0);
 
     std::wstring stage = L"prepare";
     const auto final = LocalRoot();

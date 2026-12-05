@@ -4083,8 +4083,12 @@ struct ProbeFactory : winrt::implements<ProbeFactory, winrt::Windows::Foundation
         return ::ResumeSteamSignIn(file, prefix, true);
     }
 
-    winrt::Windows::Foundation::IAsyncOperationWithProgress<winrt::hstring, std::uint32_t> PrepareSteamClient() {
+    winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> PrepareSteamClient() {
         return steam_client::Prepare();
+    }
+
+    std::uint32_t SteamClientSetupProgress() {
+        return steam_client::Progress();
     }
 
     winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> CompleteSteamCatalog() {

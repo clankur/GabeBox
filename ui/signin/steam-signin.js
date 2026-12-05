@@ -1019,10 +1019,31 @@
             if (bigPictureMode) showBigPictureStatus(message);
         }
         var shown = -1;
-        return runner.prepareSteamClient().then(function (result) {
+        var fileIO = Windows.Storage.FileIO;
+        return fileIO.writeTextAsync(attempt.file, attempt.prefix + "status=steam-client-preparing\r\n").then(function () {
+            // The native operation reports its percentage through a polled
+            // counter; WWAHost never completed a progress-reporting operation.
+            var poll = typeof runner.steamClientSetupProgress === "function" ? setInterval(function () {
+                var percent = runner.steamClientSetupProgress();
+                if (percent === shown || percent <= 0 || percent >= 100) return;
+                shown = percent;
+                show("Downloading Steam from Valve… " + percent + "%");
+            }, 500) : 0;
+            function stop(value) {
+                if (poll) clearInterval(poll);
+                return value;
+            }
+            return runner.prepareSteamClient().then(stop, function (error) {
+                stop();
+                throw error;
+            });
+        }).then(function (result) {
             if (bigPictureMode) showBigPictureStatus("");
             attempt.prefix += "steam_client_setup=" + result + "\r\n";
-            if (result === "packaged" || result === "ready") return true;
+            if (result === "packaged" || result === "ready") {
+                return fileIO.writeTextAsync(attempt.file, attempt.prefix + "status=steam-session-checking\r\n")
+                    .then(function () { return true; });
+            }
             finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
                 "steam_client_setup_status=failed");
             return false;
@@ -1031,10 +1052,6 @@
             finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
                 "steam_client_setup=failed" + errorCheckpoint("steam_client_setup_hresult", error));
             return false;
-        }, function (percent) {
-            if (percent === shown || percent >= 100) return;
-            shown = percent;
-            show("Downloading Steam from Valve… " + percent + "%");
         });
     }
 
