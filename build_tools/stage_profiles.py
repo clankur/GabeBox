@@ -163,6 +163,41 @@ def read_managed_warmup_plan(path, app):
     return staged
 
 
+ASSET_PREPARATION_KEYS = ("executable", "recipes", "source", "output")
+ASSET_PREPARATION_VALUE = re.compile(r"[A-Za-z0-9_.\\-]{1,120}")
+
+
+def read_asset_preparation(path, package, app, traced):
+    """Validate a profile's asset preparation step (see RunAssetPreparation in ProbeNative.cpp).
+
+    Returns the normalized profile file and the package members it needs: the generator and every
+    file in its recipe folder, from the verified Steam Core artifact. The prepared files reach the
+    game through the loader trace, so the profile needs one.
+    """
+    raw = path.read_bytes() if path.stat().st_size <= 1024 else b""
+    fields = {}
+    for line in raw.decode("ascii", "replace").splitlines():
+        key, separator, value = line.partition("=")
+        if (key not in ASSET_PREPARATION_KEYS or key in fields or not separator
+                or not ASSET_PREPARATION_VALUE.fullmatch(value) or ".." in value
+                or value.startswith("\\") or value.endswith("\\") or (key == "output" and "\\" in value)):
+            raise ValueError(f"Invalid asset preparation line {line!r} for AppID {app}.")
+        fields[key] = value
+    if set(fields) != set(ASSET_PREPARATION_KEYS):
+        raise ValueError(f"The asset preparation step needs {', '.join(ASSET_PREPARATION_KEYS)} for AppID {app}.")
+    if not traced:
+        raise ValueError(f"Asset preparation needs a source profile and the loader trace for AppID {app}.")
+    available = set(package.namelist())
+    executable = fields["executable"].replace("\\", "/")
+    folder = fields["recipes"].replace("\\", "/") + "/"
+    recipes = sorted(name for name in available if name.startswith(folder) and not name.endswith("/"))
+    if executable not in available or folder + "batch.tsv" not in recipes:
+        raise ValueError(f"The verified Steam Core artifact has no {fields['executable']} or "
+                         f"{fields['recipes']}\\batch.tsv for AppID {app}.")
+    marker = "".join(f"{key}={fields[key]}\r\n" for key in ASSET_PREPARATION_KEYS).encode("ascii")
+    return marker, [executable, *recipes]
+
+
 def read_adapter_requirements(path, app, build):
     with path.open("rb") as source:
         data = source.read(4097)
@@ -209,6 +244,7 @@ def stage_win32_trial_profiles(layout, profiles, package, source_profiles=()):
             raise ValueError("Use one APPID=FILE entry per Win32 source profile.")
         stage_source_profile(f"steam-win32-source-{app}.json", Path(path))
     trace = False
+    asset_preparation = set()
     desktop_gl = False
     hosted_wgl = False
     unity_host = False
@@ -325,6 +361,11 @@ def stage_win32_trial_profiles(layout, profiles, package, source_profiles=()):
                 files[marker] = b""
                 if option in STEAM_OVERRIDES:
                     title_overrides.add(option)
+        preparation_name = f"steam-win32-asset-preparation-{app}.txt"
+        if (root / preparation_name).is_file():
+            files[preparation_name], members = read_asset_preparation(
+                root / preparation_name, package, app, source_profile is not None and fields[6:7] == ["loader-trace"])
+            asset_preparation.update(members)
         for option, (_, minimum, maximum) in STEAM_DELAYS.items():
             marker = f"steam-win32-{option}-{app}.txt"
             if not (root / marker).is_file():
@@ -719,6 +760,11 @@ def stage_win32_trial_profiles(layout, profiles, package, source_profiles=()):
             raise ValueError(f"{name} is missing required Win32 exports: {', '.join(sorted(missing))}.")
 
     native = read_package_member(package, "ProbeNative.dll")
+    if asset_preparation:
+        if "steam_asset_preparation=".encode("utf-16le") not in native:
+            raise ValueError("Use a Steam Core artifact with build-matched asset preparation support.")
+        for name in sorted(asset_preparation):
+            files[name] = read_package_member(package, name)
     if roaming_folders and "steam_shadow_roaming_folders=".encode("utf-16le") not in native:
         raise ValueError("Use a Steam Core artifact with first-run Roaming folder support.")
     if roaming_default and "steam_shadow_roaming_default=".encode("utf-16le") not in native:
@@ -855,4 +901,6 @@ def stage_win32_trial_profiles(layout, profiles, package, source_profiles=()):
         files[MANAGED_WARMUP] = warmup
 
     for name, data in files.items():
-        (layout / name).write_bytes(data)
+        target = layout / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)

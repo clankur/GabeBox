@@ -2615,6 +2615,19 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
             break;
         }
     }
+    // Overlays the host generated from this install (runtime/win32/spider-man-assets): the
+    // reference runtime TOC and every local_*.dsar archive it names, in one directory. The host
+    // sets the variable only after the generator verified every file.
+    WCHAR generated[600];
+    const DWORD generatedSize = GetEnvironmentVariableW(L"XBOX_WIN32_PREPARED_ASSETS", generated, ARRAYSIZE(generated));
+    const BOOL useGenerated = generatedSize && generatedSize < ARRAYSIZE(generated);
+    DWORD baseLength = 0;
+    while (base[baseLength]) ++baseLength;
+    if (useGenerated && !kind && baseLength > 11 && baseLength < 64 &&
+            CompareStringOrdinal(base, 6, L"local_", 6, TRUE) == CSTR_EQUAL &&
+            CompareStringOrdinal(base + baseLength - 5, 5, L".dsar", 5, TRUE) == CSTR_EQUAL) {
+        kind = 3;
+    }
     if (!kind) {
         SetLastError(previous);
         return path;
@@ -2630,12 +2643,34 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
     const WCHAR *root = WithoutExtendedPrefix(install);
     DWORD rootLength = rootSize - (DWORD)(root - install);
     while (rootLength && root[rootLength - 1] == L'\\') --rootLength;
+    static const WCHAR archiveFolder[] = L"\\asset_archive\\";
+    const DWORD folderLength = ARRAYSIZE(archiveFolder) - 1;
+    const BOOL inArchiveFolder = actualSize - (DWORD)(actualDos - actual) == rootLength + folderLength + baseLength &&
+        CompareStringOrdinal(actualDos + rootLength, folderLength, archiveFolder, folderLength, TRUE) == CSTR_EQUAL;
     if (actualSize - (DWORD)(actualDos - actual) <= rootLength ||
             CompareStringOrdinal(actualDos, rootLength, root, rootLength, TRUE) != CSTR_EQUAL ||
-            (!EqualAssetPath(actualDos + rootLength, sources[kind - 1]) &&
-             (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc")))) {
+            (useGenerated ? !inArchiveFolder && (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc")) :
+             (!EqualAssetPath(actualDos + rootLength, sources[kind - 1]) &&
+              (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc"))))) {
         SetLastError(previous);
         return path;
+    }
+    if (useGenerated) {
+        static const WCHAR index[] = L"runtime-toc";
+        const WCHAR *name = kind == 1 ? index : base;
+        const DWORD nameLength = kind == 1 ? ARRAYSIZE(index) - 1 : baseLength;
+        if (generatedSize + 1 + nameLength + 1 > capacity) {
+            SetLastError(previous);
+            return path;
+        }
+        DWORD i = 0;
+        for (; i < generatedSize; ++i) destination[i] = generated[i];
+        destination[i++] = L'\\';
+        for (DWORD j = 0; j < nameLength; ++j) destination[i++] = name[j];
+        destination[i] = 0;
+        *asset = kind == 3 && EqualAssetPath(base, sources[1] + 15) ? 2 : kind;
+        SetLastError(previous);
+        return destination;
     }
     if (kind == 2) {
         static const WCHAR nesting[] = L"\\steamapps\\common\\";

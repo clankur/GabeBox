@@ -1892,6 +1892,64 @@ static std::wstring DescribeProcessWait(HANDLE handle, DWORD timeout, const wcha
     return result + field + L"=exited\r\n" + field + L"_exit=" + Hex(code) + L"\r\n";
 }
 
+// Build-matched asset preparation (steam-win32-asset-preparation-APPID.txt). The profile's
+// packaged generator derives overlay files from the player's own install, verifies every file
+// against its packaged recipes and records them in OUTPUT\ready.tsv; an unchanged ready set
+// returns at once. Exit 0 means OUTPUT holds verified files, and only then does the trial receive
+// XBOX_WIN32_PREPARED_ASSETS. Any other exit leaves the title on its stock files.
+static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> RunAssetPreparation(
+        std::wstring executable, std::wstring source, std::wstring recipes, std::wstring output) {
+    co_await winrt::resume_background();
+    std::wstring report;
+    auto command = L"\"" + executable + L"\" \"" + source + L"\" \"" + recipes + L"\" \"" + output + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    const auto started = GetTickCount64();
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &startup, &child)) {
+        co_return winrt::hstring(L"steam_asset_preparation=create-error\r\nsteam_asset_preparation_error=" +
+            Hex(GetLastError()) + L"\r\n");
+    }
+    winrt::handle process(child.hProcess);
+    CloseHandle(child.hThread);
+    // A first preparation reads several GB of the install; later launches only check ready.tsv.
+    const DWORD wait = WaitForSingleObject(process.get(), 60 * 60 * 1000);
+    DWORD code = 0;
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(process.get(), 0xC0000102);
+        WaitForSingleObject(process.get(), 5000);
+        report = L"steam_asset_preparation=timeout\r\n";
+    } else if (!GetExitCodeProcess(process.get(), &code)) {
+        report = L"steam_asset_preparation=exit-code-error\r\n";
+    } else {
+        report = std::wstring(L"steam_asset_preparation=") + (code == 0 ? L"ready" : L"failed") + L"\r\n" +
+            L"steam_asset_preparation_exit=" + std::to_wstring(code) + L"\r\n";
+    }
+    report += L"steam_asset_preparation_ms=" + std::to_wstring(GetTickCount64() - started) + L"\r\n";
+    // The generator's last log line names what it did or the first failure.
+    winrt::file_handle journal(CreateFileW((output + L"\\prepare.log").c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    LARGE_INTEGER size{};
+    if (journal && GetFileSizeEx(journal.get(), &size) && size.QuadPart > 0) {
+        const LONGLONG tail = size.QuadPart < 512 ? size.QuadPart : 512;
+        LARGE_INTEGER at{};
+        at.QuadPart = size.QuadPart - tail;
+        char buffer[513]{};
+        DWORD read = 0;
+        if (SetFilePointerEx(journal.get(), at, nullptr, FILE_BEGIN) && ReadFile(journal.get(), buffer, (DWORD)tail, &read, nullptr)) {
+            std::string text(buffer, read);
+            while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+            const auto line = text.rfind('\n');
+            if (line != std::string::npos) text.erase(0, line + 1);
+            std::wstring last;
+            for (char c : text) last.push_back(c >= 0x20 && c < 0x7f ? (wchar_t)c : L'?');
+            report += L"steam_asset_preparation_log=" + last + L"\r\n";
+        }
+    }
+    co_return winrt::hstring(report);
+}
+
 static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> ProbeJavaVersion(std::wstring gameDirectory) {
     co_await winrt::resume_background();
     const auto java = gameDirectory + L"\\jre\\bin\\java.exe";
@@ -2338,6 +2396,13 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> LaunchLocalSt
     std::wstring shadowSteamInitDelay;
     bool shadowD3d12PipelineReplay = false;
     bool shadowDemandCommit = false;
+    // steam-win32-asset-preparation-APPID.txt: executable=, recipes= (package-relative),
+    // source= (install-relative) and output= (a folder name under the Steam library root).
+    std::wstring shadowAssetExecutable;
+    std::wstring shadowAssetRecipes;
+    std::wstring shadowAssetSource;
+    std::wstring shadowAssetOutput;
+    std::wstring shadowPreparedAssets;
     bool shadowWorkingDirectory = false;
     bool shadowOriginalExecutable = false;
     bool shadowDynamicCompanions = false;
@@ -2513,6 +2578,36 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> LaunchLocalSt
                         co_return winrt::hstring(L"steam_launch=shadow-profile-mismatch\r\n");
                     }
                     shadowDemandCommit = true;
+                }
+                if (const auto declared = (co_await packageFolder.TryGetItemAsync(
+                        L"steam-win32-asset-preparation-" + std::to_wstring(app) + L".txt")).try_as<StorageFile>()) {
+                    if ((co_await declared.GetBasicPropertiesAsync()).Size() > 1024)
+                        co_return winrt::hstring(L"steam_launch=shadow-profile-mismatch\r\n");
+                    const auto declaredText = co_await FileIO::ReadTextAsync(declared);
+                    std::wstringstream lines{std::wstring(declaredText)};
+                    std::wstring line;
+                    // Relative paths of letters, digits, '_', '-', '.' and '\' only, never "..".
+                    auto plain = [](std::wstring const& value) {
+                        return !value.empty() && value.size() <= 120 && value.front() != L'\\' && value.back() != L'\\' &&
+                            value.find(L"..") == std::wstring::npos && std::all_of(value.begin(), value.end(), [](wchar_t c) {
+                                return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') ||
+                                    c == L'_' || c == L'-' || c == L'.' || c == L'\\';
+                            });
+                    };
+                    while (std::getline(lines, line)) {
+                        if (line.ends_with(L'\r')) line.pop_back();
+                        if (line.empty()) continue;
+                        const auto split = line.find(L'=');
+                        const auto key = line.substr(0, split), value = split == std::wstring::npos ? std::wstring{} : line.substr(split + 1);
+                        if (!plain(value)) co_return winrt::hstring(L"steam_launch=shadow-profile-mismatch\r\n");
+                        if (key == L"executable") shadowAssetExecutable = value;
+                        else if (key == L"recipes") shadowAssetRecipes = value;
+                        else if (key == L"source") shadowAssetSource = value;
+                        else if (key == L"output" && value.find(L'\\') == std::wstring::npos) shadowAssetOutput = value;
+                        else co_return winrt::hstring(L"steam_launch=shadow-profile-mismatch\r\n");
+                    }
+                    if (shadowAssetExecutable.empty() || shadowAssetRecipes.empty() || shadowAssetSource.empty() || shadowAssetOutput.empty())
+                        co_return winrt::hstring(L"steam_launch=shadow-profile-mismatch\r\n");
                 }
                 if (const auto marker = co_await packageFolder.TryGetItemAsync(
                         L"steam-win32-streamline-unavailable-" + std::to_wstring(app) + L".txt")) {
@@ -3395,6 +3490,15 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> LaunchLocalSt
     // A desktop launch syncs Steam Cloud inside IClientAppManager::LaunchApp. A Win32
     // trial is started with CreateProcessW below, so the host runs the download here
     // and the upload after the child exits.
+    if (!shadowExecutable.empty() && !shadowAssetExecutable.empty()) {
+        co_await checkpoint(L"steam-asset-preparation");
+        const auto output = libraryRoot + L"\\" + shadowAssetOutput;
+        const auto prepared = co_await RunAssetPreparation(packageRoot + L"\\" + shadowAssetExecutable,
+            gameDirectory + L"\\" + shadowAssetSource, packageRoot + L"\\" + shadowAssetRecipes, output);
+        report += prepared.c_str();
+        if (std::wstring_view(prepared).find(L"steam_asset_preparation=ready\r\n") != std::wstring_view::npos)
+            shadowPreparedAssets = output;
+    }
     std::shared_ptr<steam_cloud_sync::Plan> cloudSync;
     if (!shadowExecutable.empty()) {
         co_await checkpoint(L"steam-cloud-download");
@@ -3727,6 +3831,7 @@ static winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> LaunchLocalSt
                 {L"XBOX_WIN32_MANAGED_WARMUP_LOG", shadowManagedWarmup.empty() ? std::wstring{} :
                     std::wstring(ApplicationData::Current().LocalFolder().Path()) + L"\\managed-warmup-" + appId + L".log"},
                 {L"XBOX_WIN32_INSTALL_ROOT", shadowTrace ? gameDirectory : std::wstring{}},
+                {L"XBOX_WIN32_PREPARED_ASSETS", shadowTrace ? shadowPreparedAssets : std::wstring{}},
                 {L"XBOX_WIN32_WORKING_DIRECTORY", shadowWorkingDirectory ? gameDirectory : std::wstring{}},
                 {L"XBOX_WIN32_ORIGINAL_EXECUTABLE", shadowOriginalExecutablePath},
                 {L"XBOX_WIN32_DYNAMIC_COMPANIONS", shadowDynamicCompanions ? L"1" : L""},
