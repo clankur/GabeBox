@@ -145,6 +145,13 @@ var steamBigPictureBroker = (function () {
             },
             cloudRestore: function (appId) { return cloudAction(appId, "restore"); },
             session: function () { return Promise.resolve().then(identity); },
+            // "played" once the account page has shown Valve's boot movie; otherwise "none".
+            startupMovie: function () {
+                return Promise.resolve().then(function () {
+                    return typeof session.startupMovie === "function" ? session.startupMovie() : "none";
+                }).then(function (state) { return state === "played" ? "played" : "none"; },
+                    function () { return "none"; });
+            },
             library: library,
             signOut: function () {
                 if (!active()) return Promise.resolve("session-changed");

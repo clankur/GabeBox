@@ -543,6 +543,10 @@
             var action;
             if (request.method === "library") action = function () { return broker.library(); };
             else if (request.method === "session") action = function () { return broker.session(); };
+            // Whether the account page played Valve's boot movie, so Valve skips its own copy.
+            else if (request.method === "startup-movie") action = function () {
+                return typeof broker.startupMovie === "function" ? broker.startupMovie() : "none";
+            };
             else if (request.method === "cloud-backup-status" || request.method === "cloud-backup-download" ||
                      request.method === "cloud-backup-restore") {
                 if (!settled || !visible || playing || !Number.isInteger(appId) || appId < 1 || appId > 0xffffff)

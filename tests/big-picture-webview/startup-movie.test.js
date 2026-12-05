@@ -43,3 +43,66 @@ test('the existing override and other platform keep normal resource handling', a
         assert.deepEqual(app.receipts, []);
     }
 });
+
+function movieRuntime() {
+    const calls = [];
+    const stock = {strMovieUrl: '/movies/bigpicture_startup.webm', bIsLoadingMovie: false, bIsExpectedToLoad: true};
+    const runtime = id => { throw new Error('unexpected module ' + id); };
+    runtime.d = (exports, definition) => {
+        for (const key in definition) {
+            if (!Object.hasOwn(exports, key)) Object.defineProperty(exports, key, {enumerable: true, get: definition[key]});
+        }
+    };
+    runtime.c = {};
+    runtime.m = {5326(module, exports, require) {
+        require.d(exports, {j: () => function () { calls.push('j'); return stock; }, K: () => () => 'preview'});
+    }};
+    function load() {
+        const module = {exports: {}};
+        runtime.m[5326](module, module.exports, runtime);
+        return module.exports;
+    }
+    return {runtime, calls, stock, load};
+}
+
+function installChoice(runtime, played) {
+    vm.runInNewContext(source + '\ninstallXboxStartupMovieChoice(runtime, played);', {runtime, played, Reflect, Proxy});
+}
+
+test('a movie the account page played is not played again by Valve', () => {
+    const {runtime, calls, load} = movieRuntime();
+    let state;
+    installChoice(runtime, () => state === 'played');
+    const exports = load();
+    state = 'played';
+    assert.deepEqual({...exports.j()}, {bIsLoadingMovie: false, bIsExpectedToLoad: false});
+    // The decision holds even if the answer changes, and the stock hook still runs each time.
+    state = 'none';
+    assert.deepEqual({...exports.j()}, {bIsLoadingMovie: false, bIsExpectedToLoad: false});
+    assert.deepEqual(calls, ['j', 'j']);
+    assert.equal(exports.K(), 'preview');
+});
+
+test('Valve keeps its own movie when the page did not play it or had not answered yet', () => {
+    for (const first of [undefined, 'none']) {
+        const {runtime, stock, load} = movieRuntime();
+        let state = first;
+        installChoice(runtime, () => state === 'played');
+        const exports = load();
+        assert.equal(exports.j(), stock);
+        state = 'played';
+        assert.equal(exports.j(), stock);
+    }
+});
+
+test('an already loaded or missing movie module is left alone', () => {
+    const loaded = movieRuntime();
+    loaded.runtime.c[5326] = {};
+    const factory = loaded.runtime.m[5326];
+    installChoice(loaded.runtime, () => true);
+    assert.equal(loaded.runtime.m[5326], factory);
+    const missing = movieRuntime();
+    delete missing.runtime.m[5326];
+    installChoice(missing.runtime, () => true);
+    assert.equal(missing.runtime.m[5326], undefined);
+});

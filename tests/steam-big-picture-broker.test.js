@@ -174,11 +174,12 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         done(resolve, reject) { this.then(resolve, reject); }
     }
     for (const outcome of ["ready", "missing", "failed", "lost", "configured", "configured-consumed",
-        "cold-hosted-trial", "mounted-storage", "native-unavailable", "prerequisite-restart",
+        "cold-hosted-trial", "mounted-storage", "native-unavailable", "session-fallback", "prerequisite-restart",
         "prerequisite-other-account", "prerequisite-request", "early-catalog", "early-catalog-other-account",
         "primary-activation", "startpage-activation-unavailable"]) {
         const elements = new Map();
-        const statuses = [];
+        const statuses = [], movies = [];
+        const movieFile = {name: "bigpicture_startup.webm"};
         const rootAttributes = {"data-steam-big-picture": "true"};
         if (outcome === "primary-activation") rootAttributes["data-steam-primary-xaml"] = "true";
         const document = {
@@ -194,9 +195,24 @@ test("integrated sign-in goes directly to the Valve host, including when startup
                 });
                 return elements.get(id);
             },
-            createElement() { return { setAttribute() {} }; },
+            createElement(tag) {
+                return {
+                    tagName: tag.toUpperCase(), hidden: false, plays: 0, attributes: {}, listeners: {},
+                    setAttribute(name, value) { this.attributes[name] = value; },
+                    removeAttribute(name) { if (name === "src") delete this.src; },
+                    addEventListener(type, listener) { this.listeners[type] = listener; },
+                    appendChild(child) { child.parentNode = this; (this.children ||= []).push(child); },
+                    play() { this.plays++; this.playedSource = this.src; return Promise.resolve(); }, pause() { this.paused = true; }
+                };
+            },
             createDocumentFragment() { return {}; },
-            body: { appendChild: item => statuses.push(item) }
+            body: {
+                appendChild(item) {
+                    item.parentNode = this;
+                    (item.id === "big-picture-startup" ? movies : statuses).push(item);
+                },
+                removeChild(item) { item.parentNode = null; }
+            }
         };
         const window = { steamBigPictureBroker: context.steamBigPictureBroker };
         const calls = [];
@@ -248,10 +264,12 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         const globals = {
             window, document, navigator: outcome === "missing" ? {} : {gamepadInputEmulation: "mouse"},
             setTimeout, clearTimeout, btoa,
+            URL: { createObjectURL: file => "blob:" + file.name, revokeObjectURL() {} },
             Promise: Operation, steamBigPictureBroker: context.steamBigPictureBroker, libraryArt: {schedule() {}},
             Windows: {
                 ApplicationModel: { Package: { current: { id: {fullName: packageId}, installedLocation: {
                     tryGetItemAsync: name => Operation.resolve(
+                        name === "ValveClient\\steamui\\movies\\bigpicture_startup.webm" ? movieFile :
                         outcome === "ready" && name === "steam-library-inventory.txt" ? {} :
                             (configured || coldTrial) && name === marker.name ? marker : null)
                 } } }, Core: { CoreApplication: { requestRestartAsync(args) {
@@ -308,6 +326,7 @@ test("integrated sign-in goes directly to the Valve host, including when startup
                     if (outcome === "native-unavailable") {
                         throw Object.assign(Error("local activation details"), {number: 0x80040154 | 0});
                     }
+                    if (outcome === "session-fallback") return Operation.reject(Error("no saved session"));
                     return Operation.resolve(JSON.stringify([{ id: 12, name: "A", game: true }]));
                 },
                 queueSteamDownload: appId => {
@@ -362,6 +381,21 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         const qr = elements.get("signin");
         assert.equal(qr.click, undefined);
         await new Promise(resolve => setImmediate(resolve));
+        if (outcome === "native-unavailable" || outcome === "session-fallback") {
+            // The boot movie was readied during the session check, never shown, and removed
+            // before the error or the QR fallback appears.
+            assert.equal(movies.length, 1);
+            assert.equal(movies[0].parentNode, null);
+            assert.equal(movies[0].hidden, true);
+            assert.equal(movies[0].children[0].plays, 0);
+        }
+        if (outcome === "session-fallback") {
+            assert.match(latestReport, /steam_session_restore=fallback\r\nsteam_qr_challenge=failed/);
+            assert.match(document.getElementById("status").textContent, /approval code/);
+            assert.equal(elements.get("retry").hidden, false);
+            assert.deepEqual(calls, []);
+            continue;
+        }
         if (outcome === "native-unavailable") {
             assert.match(latestReport, /steam_session_restore=unavailable\r\nsteam_session_restore_hresult=0x80040154/);
             assert.doesNotMatch(latestReport, /steam_qr_challenge|local activation details/);
@@ -388,7 +422,14 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         }
         assert.equal(document.getElementById("signin").hidden, true);
         assert.equal(document.getElementById("library").hidden, true);
-        assert.equal(statuses.length, 1);
+        assert.ok(statuses.length <= 1);
+        // The restored session goes straight to Valve's boot movie: no status text.
+        assert.equal(statuses.some(item => /Opening Steam Big Picture/.test(item.textContent)), false);
+        if (outcome !== "missing") {
+            assert.equal(movies.length, 1);
+            assert.equal(movies[0].children[0].playedSource, "blob:bigpicture_startup.webm");
+            assert.equal(movies[0].children[0].plays, 1);
+        }
         if (earlyCatalog) {
             assert.equal(statuses[0].hidden, true);
             assert.deepEqual(Array.from(calls[0], game => game.id), [12]);
@@ -422,9 +463,22 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         }
         if (configured) {
             assert.deepEqual(configuredAppIds, []);
+            // Big Picture is still starting: the movie stays on screen and Valve learns
+            // whether to skip its own copy only once the page's copy is playing.
+            assert.equal(movies[0].hidden, false);
+            assert.equal(movies[0].parentNode, document.body);
+            let state;
+            activeBroker.startupMovie().then(value => { state = value; });
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(state, undefined);
+            movies[0].children[0].listeners.playing();
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(state, "played");
             finishWarmup();
             await new Promise(resolve => setImmediate(resolve));
             assert.equal(statuses[0].hidden, true);
+            assert.equal(movies[0].parentNode, null);
+            assert.equal(await activeBroker.startupMovie(), "played");
             assert.equal(settings.get(markerKey), packageId);
             assert.deepEqual(configuredAppIds, outcome === "configured" ? [12] : []);
         }
@@ -436,7 +490,13 @@ test("integrated sign-in goes directly to the Valve host, including when startup
             assert.equal(document.getElementById("library").hidden, true);
         }
         if (outcome === "missing") assert.match(statuses[0].textContent, /Reinstall/);
-        if (outcome === "failed") assert.match(statuses[0].textContent, /Reopen/);
+        if (outcome === "failed") {
+            // A failed start removes the movie so the error and its instruction show.
+            assert.match(statuses[0].textContent, /Reopen/);
+            assert.equal(statuses[0].hidden, false);
+            assert.equal(movies[0].parentNode, null);
+            assert.equal(movies[0].children[0].paused, true);
+        }
         if (outcome === "mounted-storage") {
             assert.equal(calls[0][0].installed, true);
             driveMounted = false;
@@ -446,6 +506,9 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         }
         if (outcome === "ready") {
             assert.equal(statuses[0].hidden, true);
+            // Big Picture is shown: the movie is gone. It never played, so Valve keeps its own.
+            assert.equal(movies[0].parentNode, null);
+            assert.equal(await activeBroker.startupMovie(), "none");
             assert.deepEqual(inventory, [{id: 12, name: "A"}]);
             assert.deepEqual(JSON.parse(JSON.stringify(calls)), [[{ id: 12, name: "A", installed: false, canPlay: false }]]);
             const stages = [];
@@ -501,4 +564,10 @@ test("a changed native account or dropped connection revokes the prior library a
         assert.equal(await broker.install(23), "signed-out");
         assert.deepEqual(calls, []);
     }
+});
+
+test("the boot movie is read from the pinned Valve client release", () => {
+    const pin = JSON.parse(fs.readFileSync(require.resolve("../runtime/steam/pins/valve-release.json"), "utf8"));
+    const page = fs.readFileSync(require.resolve("../ui/signin/steam-signin.js"), "utf8");
+    assert.equal(/var valveClientRelease = "(\d+)";/.exec(page)[1], pin.version);
 });
