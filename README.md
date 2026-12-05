@@ -113,7 +113,7 @@ The builder verifies Valve’s [pinned client manifest](runtime/steam/pins/steam
 
 Run the [GabeBox release build](.github/workflows/gabebox-build.yml) from the Actions tab, or with `gh workflow run gabebox-build.yml -f version=1.2.0.0`. Choose a four-part version higher than every earlier release. No local inputs are needed:
 
-1. The workflow builds the Steam Core template, presenter, WebView2 host and primary XAML host from the selected commit.
+1. The workflow builds the Steam Core template, presenter, WebView2 host and primary XAML host from the selected commit. Like 1.1.0.0, the package starts on the sign-in page; set `primary_xaml` to start through `SteamPrimary.exe` instead.
 2. It assembles them over the published GabeBox release pinned as the base (`BASE_TAG` in the workflow, and its SHA-256 in `VERIFIED_BASES`), stages Valve’s pinned UI from Valve’s CDN, and strips Valve’s files again before the layout leaves the Linux runner.
 3. A Windows runner packs the layout with MakeAppx, signs it with a new certificate for the package publisher, and adds the `Microsoft.VCLibs` frameworks, a single zip and `SHA256SUMS`.
 4. It creates a draft release `gabebox-v<version>` with those files, the build inputs and generated notes.

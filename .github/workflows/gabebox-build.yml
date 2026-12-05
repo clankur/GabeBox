@@ -30,6 +30,10 @@ on:
         description: 'Create a draft GitHub release with the assets'
         type: boolean
         default: true
+      primary_xaml:
+        description: 'Start through the native primary XAML host (SteamPrimary.exe) instead of the sign-in page, unlike 1.1.0.0'
+        type: boolean
+        default: false
   push:
     paths:
       - '.github/workflows/gabebox-build.yml'
@@ -65,6 +69,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       INPUT_VERSION: ${{ inputs.version }}
+      PRIMARY_XAML: ${{ inputs.primary_xaml && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - name: Choose the package version
@@ -105,11 +110,17 @@ jobs:
             python3 -m tools.artifacts verify "$inputs/$component"
           done
           pin() { sha256sum "$inputs/$1/SHA256SUMS" | cut -d' ' -f1; }
+          # Like the published 1.1.0.0, the app starts on the sign-in page unless the primary
+          # XAML host is requested.
+          primary=()
+          if [[ $PRIMARY_XAML == true ]]; then
+            primary=(--primary-xaml "$inputs/primary" --primary-checksum "$(pin primary)")
+          fi
           # The layout holds Valve's UI until strip removes it; it never leaves this runner.
           python3 -m build_tools.prepare_big_picture_library \
             "$inputs/base/$BASE_ASSET" "$inputs/webview" "$RUNNER_TEMP/full-layout" --version "$VERSION" \
             --session-artifact "$inputs/steam-core" --session-checksum "$(pin steam-core)" \
-            --primary-xaml "$inputs/primary" --primary-checksum "$(pin primary)" \
+            "${primary[@]}" \
             --presenter-artifact "$inputs/presenter" --presenter-checksum "$(pin presenter)"
           python3 -m build_tools.package_release strip "$RUNNER_TEMP/full-layout" "$out/layout"
           rm -rf "$RUNNER_TEMP/full-layout"
@@ -118,7 +129,9 @@ jobs:
             echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
             echo "build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "base: $BASE_TAG/$BASE_ASSET $(sha256sum "$inputs/base/$BASE_ASSET" | cut -d' ' -f1)"
+            echo "primary XAML host: $PRIMARY_XAML"
             for component in steam-core presenter webview primary; do
+              [[ $component != primary || $PRIMARY_XAML == true ]] || continue
               echo "$component SHA256SUMS: $(pin "$component")"
             done
           } > "$out/build-inputs.txt"
@@ -206,8 +219,9 @@ jobs:
           $global:LASTEXITCODE = 0
           $inputs = Get-Content (Join-Path $env:RUNNER_TEMP 'gabebox-layout\build-inputs.txt') -Raw
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          # Parenthesize the concatenation: a comma binds tighter than +.
           $text = @(
-            'Built by the [GabeBox release workflow](' + "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" + ').',
+            ('Built by the [GabeBox release workflow](' + "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" + ').'),
             'This draft has not been verified on a console yet.',
             '',
             '```',
