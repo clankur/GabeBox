@@ -26,6 +26,6 @@ stem="GabeBox_${version}_x64"
 mkdir -p "$output"
 cp "${appx[0]}" "$output/$stem.appx"
 cp "${cer[0]}" "$output/$stem.cer"
-python3 -m build_tools.package_release check "$output/$stem.appx"
+python3 -m build_tools.package_release check --titles "$output/$stem.appx"
 (cd "$output" && shasum -a 256 "$stem.appx" "$stem.cer" > SHA256SUMS)
 echo "Upload with: gh release create v$version --draft $output/$stem.appx $output/$stem.cer"

@@ -127,6 +127,20 @@ def check(target):
         raise ValueError("Not redistributable:\n  " + "\n  ".join(found))
 
 
+def check_titles(target, titles=None):
+    """Refuse a package that leaves out a title the release must carry (profiles/release-titles.json)."""
+    from build_tools.release_titles import missing_members
+    if target.is_dir():
+        names = [file.relative_to(target).as_posix() for file in target.rglob("*") if file.is_file()]
+    else:
+        with ZipFile(target) as package:
+            names = [unquote(entry.filename) for entry in package.infolist() if not entry.is_dir()]
+    missing = missing_members(names, titles)
+    if missing:
+        raise ValueError("The package leaves out release titles; build it with --release-titles and "
+                         "--slay-sdl-host:\n  " + "\n  ".join(missing))
+
+
 def manifest_of(appx):
     with ZipFile(appx) as package:
         names = {name.casefold(): name for name in package.namelist()}
@@ -173,8 +187,9 @@ def package_version(manifest):
     return ".".join(map(str, version_tuple(identity.get("Version"))))
 
 
-def assemble(appx, certificate, output, dependencies):
+def assemble(appx, certificate, output, dependencies, titles=None):
     check(appx)
+    check_titles(appx, titles)
     manifest = manifest_of(appx)
     version = package_version(manifest)
     frameworks = dependency_plan(manifest, dependencies)
@@ -211,6 +226,8 @@ def main():
     strip_command.add_argument("destination", type=Path)
     check_command = commands.add_parser("check", help="confirm a layout or APPX carries no Valve files")
     check_command.add_argument("target", type=Path)
+    check_command.add_argument("--titles", action="store_true",
+                               help="also require every title in profiles/release-titles.json")
     version_command = commands.add_parser("version", help="print a signed APPX's package version")
     version_command.add_argument("appx", type=Path)
     assemble_command = commands.add_parser("assemble", help="lay out the release assets")
@@ -227,6 +244,9 @@ def main():
     elif args.command == "check":
         check(args.target)
         print(f"{args.target} carries no Valve files.")
+        if args.titles:
+            check_titles(args.target)
+            print(f"{args.target} carries every release title.")
     elif args.command == "version":
         print(package_version(manifest_of(args.appx)))
     else:

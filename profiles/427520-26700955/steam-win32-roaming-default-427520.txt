@@ -1,5 +1,27 @@
 Factorio/config/config.ini
 ; version=13
 
+[path]
+
+[general]
+
+[other]
+
+[interface]
+
 [input]
 input-method=game-controller
+
+[controls]
+
+[controller]
+
+[sound]
+
+[map-view]
+
+[debug]
+
+[multiplayer-lobby]
+
+[graphics]

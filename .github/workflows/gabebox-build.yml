@@ -7,7 +7,10 @@ name: Build GabeBox release
 #      are built from this commit by their own workflows.
 #   2. On Linux, build_tools/prepare_big_picture_library.py assembles them over
 #      the base: the published GabeBox release pinned in VERIFIED_BASES. That
-#      release carries no Valve files. The builder stages Valve's pinned Big
+#      release carries no Valve files and no per-game files, so the build adds
+#      every title in profiles/release-titles.json (with its pinned import
+#      recipes from the title-data release) and the hosted Slay the Spire
+#      player built from source. package_release refuses a package without them. The builder stages Valve's pinned Big
 #      Picture UI from Valve's CDN, and build_tools/package_release.py strip
 #      removes it again before anything leaves the runner.
 #   3. On Windows, MakeAppx packs the Valve-free layout and SignTool signs it
@@ -46,6 +49,10 @@ env:
   # be pinned in VERIFIED_BASES (build_tools/prepare_big_picture_library.py).
   BASE_TAG: gabebox-v1.1.0.0
   BASE_ASSET: GabeBox_1.1.0.0_x64.appx
+  # Import recipes generated from each title's executable (build_tools/release_titles.py pack).
+  TITLE_DATA_TAG: gabebox-title-data-1
+  TITLE_DATA_ASSET: gabebox-title-data-1.tar
+  TITLE_DATA_SHA256: ba0644c296bac0c04be218343b3856636d08f4ad6c3f4b7ec8bb45ad277307c5
 
 jobs:
   probe:
@@ -92,6 +99,18 @@ jobs:
         with:
           name: xbox-big-picture-primary-x64
           path: ${{ runner.temp }}/inputs/primary
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the Slay the Spire runtime and fetch the title data
+        run: |
+          set -euo pipefail
+          python3 -m build_tools.build_slay_runtime "$RUNNER_TEMP/inputs/slay-runtime"
+          gh release download "$TITLE_DATA_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$TITLE_DATA_ASSET" \
+            --dir "$RUNNER_TEMP/inputs"
+          echo "$TITLE_DATA_SHA256  $RUNNER_TEMP/inputs/$TITLE_DATA_ASSET" | sha256sum -c -
+          python3 -m build_tools.release_titles unpack "$RUNNER_TEMP/inputs/$TITLE_DATA_ASSET" "$RUNNER_TEMP/inputs/title-data"
       - name: Assemble the Valve-free layout
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -110,14 +129,17 @@ jobs:
             "$inputs/base/$BASE_ASSET" "$inputs/webview" "$RUNNER_TEMP/full-layout" --version "$VERSION" \
             --session-artifact "$inputs/steam-core" --session-checksum "$(pin steam-core)" \
             --primary-xaml "$inputs/primary" --primary-checksum "$(pin primary)" \
-            --presenter-artifact "$inputs/presenter" --presenter-checksum "$(pin presenter)"
+            --presenter-artifact "$inputs/presenter" --presenter-checksum "$(pin presenter)" \
+            --release-titles "$inputs/title-data" --slay-sdl-host "$inputs/slay-runtime"
           python3 -m build_tools.package_release strip "$RUNNER_TEMP/full-layout" "$out/layout"
+          python3 -m build_tools.package_release check --titles "$out/layout"
           rm -rf "$RUNNER_TEMP/full-layout"
           {
             echo "GabeBox $VERSION"
             echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
             echo "build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "base: $BASE_TAG/$BASE_ASSET $(sha256sum "$inputs/base/$BASE_ASSET" | cut -d' ' -f1)"
+            echo "title data: $TITLE_DATA_TAG/$TITLE_DATA_ASSET $TITLE_DATA_SHA256"
             for component in steam-core presenter webview primary; do
               echo "$component SHA256SUMS: $(pin "$component")"
             done
@@ -160,7 +182,7 @@ jobs:
           $layout = Join-Path $env:RUNNER_TEMP 'gabebox-layout\layout'
           $appx = Join-Path $work 'GabeBox.appx'
           $cer = Join-Path $work 'GabeBox.cer'
-          python -m build_tools.package_release check $layout
+          python -m build_tools.package_release check --titles $layout
 
           # The package identity keeps its publisher, so a release installs over earlier builds.
           [xml]$manifest = Get-Content (Join-Path $layout 'AppxManifest.xml')

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from build_tools import package_release
+from build_tools import package_release, release_titles
 
 MICROSOFT = package_release.MICROSOFT
 STEAMCLIENT_INSTALLED = "5237b35064b7e1cf26754959643341fdf36c55ffefea54dcf20de6d62b46d822"
@@ -32,6 +32,8 @@ GOOD = {
     "ValveClient/steamui/xbox/bridge.js": b"(() => {})();",
     "steam-signin.html": b"<html></html>",
 }
+# Every release also carries the titles in profiles/release-titles.json.
+RELEASE = {**GOOD, **{name: b"MZ title" for name in release_titles.required_members()}}
 
 
 def write_appx(path, members, signed=True):
@@ -119,7 +121,7 @@ class AssembleTests(unittest.TestCase):
                           {"AppxManifest.xml": framework("Microsoft.VCLibs.140.00.UWPDesktop", version, publisher)})
 
     def test_release_assets_match_the_moonlight_layout(self):
-        appx = write_appx(self.root / "PackagedProcessProbe-x64.appx", GOOD)
+        appx = write_appx(self.root / "PackagedProcessProbe-x64.appx", RELEASE)
         output = self.root / "release"
         package_release.assemble(appx, self.cer, output, [self.desktop()])
         files = sorted(p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file())
@@ -138,8 +140,16 @@ class AssembleTests(unittest.TestCase):
             digest, name = line.split("  ")
             self.assertEqual(hashlib.sha256((output / name).read_bytes()).hexdigest(), digest)
 
+    def test_rejects_a_release_without_its_titles(self):
+        for missing in ("steam-win32-shadow-1145360.xwp", "steam-sdl-host-646570.txt", "steam-win32-shadow-427520.txt"):
+            members = {name: data for name, data in RELEASE.items() if name != missing}
+            appx = write_appx(self.root / f"{missing}.appx", members)
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                package_release.assemble(appx, self.cer, self.root / "out", [self.desktop()])
+            self.assertFalse((self.root / "out").exists())
+
     def test_rejects_old_missing_or_foreign_frameworks(self):
-        appx = write_appx(self.root / "PackagedProcessProbe-x64.appx", GOOD)
+        appx = write_appx(self.root / "PackagedProcessProbe-x64.appx", RELEASE)
         for dependencies, message in (
             (lambda: [self.desktop("14.0.30000.0")], "older"),
             (lambda: [], "Supply"),
@@ -150,10 +160,10 @@ class AssembleTests(unittest.TestCase):
             self.assertFalse((self.root / "out").exists())
 
     def test_rejects_unsigned_or_valve_carrying_packages(self):
-        unsigned = write_appx(self.root / "unsigned.appx", GOOD, signed=False)
+        unsigned = write_appx(self.root / "unsigned.appx", RELEASE, signed=False)
         with self.assertRaisesRegex(ValueError, "not signed"):
             package_release.assemble(unsigned, self.cer, self.root / "out", [self.desktop()])
-        carrying = write_appx(self.root / "carrying.appx", {**GOOD, "vstdlib_s64.dll": b"MZ"})
+        carrying = write_appx(self.root / "carrying.appx", {**RELEASE, "vstdlib_s64.dll": b"MZ"})
         with self.assertRaisesRegex(ValueError, "Not redistributable"):
             package_release.assemble(carrying, self.cer, self.root / "out", [self.desktop()])
 
