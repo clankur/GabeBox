@@ -41,6 +41,7 @@ def probe(launch=None, app_id=APP_ID, *, run=EPOCH_MS, extra=''):
 
 def browser(run, status='gamepad-ready'):
     return (f'run_id={run}\r\nstatus={status}\r\nowned_games_served=33\r\nstartup_elapsed_ms=shell_gamepad_ready:42\r\n'
+            'startup_movie_page=played\r\n'
             'renderer_error=https://example.invalid/do-not-save\r\n').encode()
 
 
@@ -180,6 +181,7 @@ class ObserverTests(unittest.TestCase):
         self.assertNotIn('do-not-save', json.dumps(result))
         self.assertEqual(result['webview']['owned_games_served'], '33')
         self.assertEqual(result['webview']['startup_elapsed_ms'], 'shell_gamepad_ready:42')
+        self.assertEqual(result['webview']['startup_movie_page'], 'played')
 
     def test_game_matches_appid_retries_transient_report_and_collects_new_run_artifacts(self):
         launch = EPOCH_MS + 2

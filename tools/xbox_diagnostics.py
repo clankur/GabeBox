@@ -159,7 +159,7 @@ def startup_snapshot(probe, browser):
     native = select_fields(probe, lambda key: re.fullmatch(r'steam_(?:native_startup_[a-z_]{1,48}_ms|'
                             r'library_(?:named|visible|unnamed_[a-z_]{1,40}|count|pending_metadata))', key), COUNT)
     web = select_fields(browser, {'status', 'valve_startup', 'valve_surface',
-                                  'startup_movie_override_js'}.__contains__, CHECKPOINT)
+                                  'startup_movie_override_js', 'startup_movie_page'}.__contains__, CHECKPOINT)
     web.update(select_fields(browser, {'owned_games_served'}.__contains__, COUNT))
     web.update(select_fields(browser, {'startup_elapsed_ms', 'startup_service_elapsed_ms',
                                        'startup_cloud_cache_reads'}.__contains__, TIMINGS))
