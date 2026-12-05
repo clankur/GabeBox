@@ -2207,3 +2207,24 @@ The render target is `R11G11B10_FLOAT` (format 26) with a `D32_FLOAT_S8X24_UINT`
 - **Autoplay runs once per package version** (`steamBigPictureLaunchProbePackage` in local settings), so each new launch needs a new version. Device Portal refuses downgrades.
 - **Remote pad and mouse input do not reach the Big Picture web view.** The first pad press in the game only wakes the menu.
 - **After a crash, the newest TempState stage can be the previous run's.** Copy `loader-trace.txt` while the game is running.
+
+## Release builds prepare the world overlays on the Xbox (December 5)
+
+GabeBox releases boot Spider-Man to its menus, but the world load ran out of memory: `mc-sample commit-mib=5058 avail-mib=61`, then `lazy-commit-failed` in the AssetHeap range. Dev builds avoided this with overlays generated on the Mac from the player's install. A release package can't carry those files.
+
+Releases now generate the overlays on the console instead. `SpiderAssetPrepare.exe` is a C++ port of the reference asset preparation and follows the reference `batch.tsv` and `runtime-toc` recipes exactly. Before the launch, ProbeNative runs it from the build-matched `steam-win32-asset-preparation-1817070.txt` declaration. It writes 12 archives and the runtime TOC to `<library>\Win32AssetOverlay-1817070-23986256` and checks each file against the pinned SHA-256 values. After that, the loader serves `asset_archive\toc` and every `local_*.dsar` file from that folder. [Asset preparation](../runtime/win32/spider-man-assets/README.md)
+
+Package `1.1.1.4`, built from the CI Steam Core template of run [47582316323](https://github.com/clankur/GabeBox/actions/runs/47582316323), was tested on Xbox Series X:
+
+| Check | Result |
+| --- | --- |
+| First launch | `steam_asset_preparation=ready`, exit 0, 90,656 ms, `ready: prepared and verified 13 files` |
+| Generator memory | 322 MiB peak commit |
+| New game in an empty slot | Opening cutscene, swinging, then the rooftop tutorial ("Press A to jump, then hold RT to swing") |
+| Game memory | 4.85 GB commit, held steady for 5 minutes after **Start** (peak 4.99 GB during the load) |
+
+The player's saves were backed up first and restored byte for byte afterwards. Steam Cloud upload was blocked (`download-unconfirmed`), so the test didn't change the cloud copy.
+
+The reference runtime TOC leaves the 13 authored-LOD vehicle models that the dev overlay trimmed on their original archives. The world still fits within the memory limit.
+
+The old `Win32AssetOverlay-1817070-23986256-e64d5bc6139e.dsar` (854 MB) in the Steam library is no longer read. It stays in place until the player chooses to remove it.
