@@ -1007,6 +1007,37 @@
         });
     }
 
+    // A published package carries no Valve files. On first launch the native host
+    // downloads Valve's pinned client from Valve's CDN, checks every archive and
+    // library against its SHA-256 pin, and only then exposes it. Development
+    // packages that still carry the client report "packaged" and skip the download.
+    function prepareSteamClient(attempt) {
+        var runner = XboxProbe.Native.ProbeRunner;
+        if (typeof runner.prepareSteamClient !== "function") return true;
+        function show(message) {
+            status.textContent = message;
+            if (bigPictureMode) showBigPictureStatus(message);
+        }
+        var shown = -1;
+        return runner.prepareSteamClient().then(function (result) {
+            if (bigPictureMode) showBigPictureStatus("");
+            attempt.prefix += "steam_client_setup=" + result + "\r\n";
+            if (result === "packaged" || result === "ready") return true;
+            finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
+                "steam_client_setup_status=failed");
+            return false;
+        }, function (error) {
+            if (bigPictureMode) showBigPictureStatus("");
+            finish(attempt, "Steam could not be downloaded from Valve. Check the network connection and try again.",
+                "steam_client_setup=failed" + errorCheckpoint("steam_client_setup_hresult", error));
+            return false;
+        }, function (percent) {
+            if (percent === shown || percent >= 100) return;
+            shown = percent;
+            show("Downloading Steam from Valve… " + percent + "%");
+        });
+    }
+
     function start(freshCode) {
         if (current && !current.done) return;
         var clock = window.performance && typeof window.performance.now === "function" ?
@@ -1032,6 +1063,10 @@
             attempt.file = file;
             return Windows.Storage.FileIO.writeTextAsync(file, attempt.prefix + "status=steam-session-checking\r\n");
         }).then(function () {
+            return prepareSteamClient(attempt);
+        }).then(function (clientReady) {
+            if (!clientReady || attempt.done) return;
+            status.textContent = "Checking for a saved Steam session…";
             if (freshCode) return;
             try {
                 attempt.startup.mark("cache_check_started");

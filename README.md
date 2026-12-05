@@ -6,21 +6,26 @@
 
 GabeBox aims to bring Valve’s SteamOS experience to Xbox Series X and Series S. Sign in with Steam Guard to play your own Steam library. GabeBox adapts desktop windowing, graphics, and controller input so supported games can run locally on the Xbox.
 
+GabeBox is another game library for Developer Mode, next to [Moonlight](https://github.com/TheElixZammuto/moonlight-xbox) for games streamed from your PC and [RetroArch](https://docs.libretro.com/guides/install-xbox/) for emulated systems. It installs the same way: download a signed package from [Releases](https://github.com/clankur/GabeBox/releases) and add it with its dependencies in Device Portal. [Install guide](docs/INSTALL.md)
+
 Compatibility is experimental and depends on the game’s Steam build and the runtime packaged for it. The results below are from Series X testing. Series S verification is still open.
 
-[Requirements](#requirements) · [Releases](#releases) · [What works](#what-works) · [Setup](#setup) · [Build from source](#build-from-source) · [Open issues](#open-issues)
+[Requirements](#requirements) · [Releases](#releases) · [Install](docs/INSTALL.md) · [What works](#what-works) · [Setup](#setup) · [Build from source](#build-from-source) · [Open issues](#open-issues)
 
 ## Requirements
 
 - **Xbox Series X or Series S** in Developer Mode with Device Portal enabled and an Xbox profile signed in. [Activate Developer Mode](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/devkit-activation)
 - **Steam account** that owns the games you want to play, with Steam Guard in the Steam Mobile app to approve the QR sign-in.
 - **Internet access and free space** on the Xbox for Steam sign-in and game downloads. [Provision Xbox development storage](#provision-xbox-development-storage)
-- **Deployment computer** that can reach the Xbox’s HTTPS Device Portal, with Python 3.9 or newer and a checkout of this repository for the deployment CLI.
-- **Signed GabeBox APPX** with its matching publisher certificate and any x64 framework packages required by that build. [Build from source](#build-from-source)
+- **A browser** on a computer, phone or tablet that can reach the Xbox’s Device Portal. Building from source or scripting deployment also needs Python 3.9 or newer and a checkout of this repository.
 
 ## Releases
 
-The locally signed Steam APPX uses Valve’s pinned files and is assembled separately. Later development builds and title trials are recorded in the hardware notes. [All releases](https://github.com/clankur/GabeBox/releases) · [Series X test ledger](analysis/big-picture-reliability.md)
+Each [release](https://github.com/clankur/GabeBox/releases) has the signed `GabeBox_<version>_x64.appx`, its two Microsoft Visual C++ framework packages, the signing certificate, a single zip of all of them and `SHA256SUMS`. Install them with Device Portal as described in the [install guide](docs/INSTALL.md).
+
+Releases contain no Valve files. On first launch GabeBox downloads Valve’s Windows client release `1794536281` from Valve’s own CDN, as Steam’s bootstrapper does. It checks each archive’s size and SHA-256 and each Steam library’s SHA-256 before use. The files are kept in the app’s LocalState folder. [Client download](docs/STEAM-CORE.md#on-console-client-download)
+
+Development builds and title trials are recorded in the hardware notes. [Series X test ledger](analysis/big-picture-reliability.md)
 
 ## What works
 
@@ -53,7 +58,7 @@ Development packages built from `main` (the `1.0.232` series) were tested on Ser
 
 ### Deploy and sign in
 
-Run the commands from the repository root. Use `python3 -m tools.xbox_deploy --help` to list the [Device Portal CLI](tools/xbox_deploy.py) commands.
+To install a release, follow the [install guide](docs/INSTALL.md). The steps below deploy a package you built from source with the scripted Device Portal client. Run the commands from the repository root. Use `python3 -m tools.xbox_deploy --help` to list the [Device Portal CLI](tools/xbox_deploy.py) commands.
 
 1. Set `XBOX_PORTAL_URL` to the HTTPS address shown in Dev Home, usually `https://<xbox-ip>:11443`. [Microsoft’s Xbox Device Portal example](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/remote-debugging-xbox#attach-devtools-remotely-to-an-xbox-webview2-winui-2-uwp-app)
 2. Run `python3 -m tools.xbox_deploy fingerprint`. Compare the SHA-256 fingerprint with the Portal certificate, then set `XBOX_PORTAL_CERT_SHA256` to the verified fingerprint.
@@ -99,6 +104,17 @@ bash build_tools/package.sh --layout ./gabe-layout ./gabe-signed
 ```
 
 The builder verifies Valve’s [pinned client manifest](runtime/steam/pins/steam_client_win64.manifest) and the archive bytes it stages. Pass `--archive-cache /path/to/cache` to use a local copy. Add the title’s runtime flags before signing. For exact input hashes and examples, see the [single-window build recipe](analysis/big-picture.md#reproduce-the-single-window-series-x-build) and the [Hades build-matched profile](analysis/hades-compatibility.md#prepare-the-build-matched-profile).
+
+### 3. Publish a release
+
+A development layout carries Valve’s client so it can be tested without the first-run download. A public release must not. `build_tools/release.sh` removes Valve’s files from the layout, checks the result, and packs and signs it as `GabeBox_<version>_x64.appx` with its `.cer`. The check fails if the package still holds a Valve library or client file, or if its native component predates the on-console download.
+
+```sh
+bash build_tools/release.sh ./gabe-layout ./gabe-release
+gh release create "v$PACKAGE_VERSION" --draft ./gabe-release/GabeBox_*_x64.appx ./gabe-release/GabeBox_*_x64.cer
+```
+
+Publishing the release starts the [release assets workflow](.github/workflows/gabebox-release.yml), which runs on a Windows runner like Moonlight’s build. It checks the uploaded package again, adds the `Microsoft.VCLibs` x64 framework packages the manifest declares from the runner’s Visual Studio SDK, and attaches them with a single zip and `SHA256SUMS`. To finish a draft without publishing it, run the workflow manually with the release tag. Check that the zip and both framework packages are attached before announcing the release.
 
 ## Open issues
 

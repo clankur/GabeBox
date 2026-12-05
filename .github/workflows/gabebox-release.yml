@@ -1,0 +1,73 @@
+name: GabeBox release assets
+
+# A GabeBox release follows the Moonlight and RetroArch pattern for Xbox
+# Developer Mode: one signed APPX, its framework dependencies and its signing
+# certificate, installed through Device Portal. The maintainer uploads the
+# signed GabeBox_<version>_x64.appx and .cer made by build_tools/release.sh.
+# This workflow checks that the package carries no Valve files, adds the
+# Microsoft Visual C++ frameworks the manifest declares, a single zip and
+# SHA256SUMS, and attaches them to the same release.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to complete'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gabebox-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    runs-on: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the package and attach its dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'gabebox-release'
+          $incoming = Join-Path $work 'incoming'
+          New-Item -ItemType Directory -Path $incoming | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir $incoming `
+            --pattern 'GabeBox_*_x64.appx' --pattern 'GabeBox_*_x64.cer'
+          if ($LASTEXITCODE) { throw 'Could not download the release package.' }
+          $appx = @(Get-ChildItem $incoming -Filter 'GabeBox_*_x64.appx')
+          $cer = @(Get-ChildItem $incoming -Filter 'GabeBox_*_x64.cer')
+          if ($appx.Count -ne 1 -or $cer.Count -ne 1) {
+            throw 'Upload exactly one GabeBox_<version>_x64.appx and its .cer to the release.'
+          }
+
+          # The same frameworks Visual Studio places in AppPackages\Dependencies\x64.
+          $sdks = "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs"
+          $frameworks = foreach ($name in 'Microsoft.VCLibs.x64.14.00.appx', 'Microsoft.VCLibs.x64.14.00.Desktop.appx') {
+            $found = @(Get-ChildItem $sdks -Recurse -Filter $name | Where-Object { $_.FullName -match '\\Retail\\x64\\' })
+            if ($found.Count -ne 1) { throw "Expected one retail x64 $name on the runner." }
+            $found[0].FullName
+          }
+          $arguments = @('-m', 'build_tools.package_release', 'assemble', $appx[0].FullName, $cer[0].FullName,
+                         (Join-Path $work 'release'))
+          foreach ($framework in $frameworks) { $arguments += @('--dependency', $framework) }
+          python @arguments
+          if ($LASTEXITCODE) { throw 'The release package is not redistributable.' }
+
+          $release = Join-Path $work 'release'
+          Get-Content "$release/SHA256SUMS"
+          $uploads = @(Get-ChildItem $release -File -Recurse | ForEach-Object { $_.FullName })
+          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY --clobber @uploads
+          if ($LASTEXITCODE) { throw 'Could not attach the release assets.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gabebox-release
+          path: ${{ runner.temp }}/gabebox-release/release/
+          if-no-files-found: error
