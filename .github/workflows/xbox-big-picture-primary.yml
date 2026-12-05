@@ -1,6 +1,8 @@
 name: Build Xbox Big Picture primary XAML host
 
 on:
+  # gabebox-build.yml builds this component for a release from the same commit.
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['feature/native-steam-big-picture']

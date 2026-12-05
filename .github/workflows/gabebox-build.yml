@@ -1,0 +1,222 @@
+name: Build GabeBox release
+
+# Builds a GabeBox release entirely on GitHub runners, with no maintainer
+# machine in the loop:
+#
+#   1. The Steam Core template, presenter, WebView2 host and primary XAML host
+#      are built from this commit by their own workflows.
+#   2. On Linux, build_tools/prepare_big_picture_library.py assembles them over
+#      the base: the published GabeBox release pinned in VERIFIED_BASES. That
+#      release carries no Valve files. The builder stages Valve's pinned Big
+#      Picture UI from Valve's CDN, and build_tools/package_release.py strip
+#      removes it again before anything leaves the runner.
+#   3. On Windows, MakeAppx packs the Valve-free layout and SignTool signs it
+#      with a new certificate for the package publisher. package_release adds
+#      the Microsoft.VCLibs frameworks, the zip and SHA256SUMS.
+#   4. A manual run with "release" set creates a draft release with those
+#      assets and generated notes. Publish it after verifying the package on
+#      a console (AGENTS.md, Verify before counting coverage).
+#
+# A push that changes this file runs steps 1 to 3 as a dry run and keeps the
+# assets as the gabebox-release artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Four-part package version, higher than the base release (for example 1.2.0.0)'
+        required: true
+      release:
+        description: 'Create a draft GitHub release with the assets'
+        type: boolean
+        default: true
+  push:
+    paths:
+      - '.github/workflows/gabebox-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gabebox-build-${{ inputs.version || github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The published, Valve-free release the build starts from. Its SHA-256 must
+  # be pinned in VERIFIED_BASES (build_tools/prepare_big_picture_library.py).
+  BASE_TAG: gabebox-v1.1.0.0
+  BASE_ASSET: GabeBox_1.1.0.0_x64.appx
+
+jobs:
+  probe:
+    uses: ./.github/workflows/xbox-probe.yml
+    with:
+      skip_graphics_controls: true
+  webview:
+    uses: ./.github/workflows/xbox-big-picture-webview.yml
+  primary:
+    uses: ./.github/workflows/xbox-big-picture-primary.yml
+
+  layout:
+    needs: [probe, webview, primary]
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the package version
+        id: version
+        run: |
+          version=${INPUT_VERSION:-1.1.${GITHUB_RUN_NUMBER}.0}
+          if ! [[ $version =~ ^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){3}$ ]]; then
+            echo "::error::Use a four-part package version such as 1.2.0.0, not '$version'."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: xbox-steam-core-template
+          path: ${{ runner.temp }}/inputs/steam-core
+      - uses: actions/download-artifact@v4
+        with:
+          name: xbox-fhd-present-x64
+          path: ${{ runner.temp }}/inputs/presenter
+      - uses: actions/download-artifact@v4
+        with:
+          name: xbox-big-picture-webview-x64
+          path: ${{ runner.temp }}/inputs/webview
+      - uses: actions/download-artifact@v4
+        with:
+          name: xbox-big-picture-primary-x64
+          path: ${{ runner.temp }}/inputs/primary
+      - name: Assemble the Valve-free layout
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          inputs=$RUNNER_TEMP/inputs
+          out=$RUNNER_TEMP/gabebox-layout
+          mkdir -p "$inputs/base" "$out"
+          gh release download "$BASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$BASE_ASSET" --dir "$inputs/base"
+          for component in steam-core presenter webview primary; do
+            python3 -m tools.artifacts verify "$inputs/$component"
+          done
+          pin() { sha256sum "$inputs/$1/SHA256SUMS" | cut -d' ' -f1; }
+          # The layout holds Valve's UI until strip removes it; it never leaves this runner.
+          python3 -m build_tools.prepare_big_picture_library \
+            "$inputs/base/$BASE_ASSET" "$inputs/webview" "$RUNNER_TEMP/full-layout" --version "$VERSION" \
+            --session-artifact "$inputs/steam-core" --session-checksum "$(pin steam-core)" \
+            --primary-xaml "$inputs/primary" --primary-checksum "$(pin primary)" \
+            --presenter-artifact "$inputs/presenter" --presenter-checksum "$(pin presenter)"
+          python3 -m build_tools.package_release strip "$RUNNER_TEMP/full-layout" "$out/layout"
+          rm -rf "$RUNNER_TEMP/full-layout"
+          {
+            echo "GabeBox $VERSION"
+            echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+            echo "build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "base: $BASE_TAG/$BASE_ASSET $(sha256sum "$inputs/base/$BASE_ASSET" | cut -d' ' -f1)"
+            for component in steam-core presenter webview primary; do
+              echo "$component SHA256SUMS: $(pin "$component")"
+            done
+          } > "$out/build-inputs.txt"
+          cat "$out/build-inputs.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gabebox-layout
+          path: ${{ runner.temp }}/gabebox-layout/
+          if-no-files-found: error
+
+  package:
+    needs: layout
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.layout.outputs.version }}
+      CREATE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gabebox-layout
+          path: ${{ runner.temp }}/gabebox-layout
+      - name: Pack, sign and assemble the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $sdkVersion = (Get-ChildItem "$sdk\bin" -Directory |
+            Where-Object { $_.Name -match '^10\.' -and (Test-Path "$($_.FullName)\x64\MakeAppx.exe") } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
+          if (!$sdkVersion) { throw 'No Windows SDK with MakeAppx was found.' }
+          $bin = "$sdk\bin\$sdkVersion\x64"
+          $work = Join-Path $env:RUNNER_TEMP 'gabebox-package'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $layout = Join-Path $env:RUNNER_TEMP 'gabebox-layout\layout'
+          $appx = Join-Path $work 'GabeBox.appx'
+          $cer = Join-Path $work 'GabeBox.cer'
+          python -m build_tools.package_release check $layout
+
+          # The package identity keeps its publisher, so a release installs over earlier builds.
+          [xml]$manifest = Get-Content (Join-Path $layout 'AppxManifest.xml')
+          $publisher = $manifest.Package.Identity.Publisher
+          if ($publisher -ne 'CN=Xbox Portability Probe') { throw "Unexpected package publisher $publisher" }
+          & "$bin\MakeAppx.exe" pack /d $layout /p $appx /o
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher `
+            -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256
+          try {
+            & "$bin\SignTool.exe" sign /sha1 $cert.Thumbprint /fd SHA256 $appx
+            Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          } finally {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)"
+          }
+          $built = (python -m build_tools.package_release version $appx).Trim()
+          if ($built -ne $env:VERSION) { throw "Built $built, expected $env:VERSION." }
+
+          # The same frameworks Visual Studio places in AppPackages\Dependencies\x64.
+          $sdks = "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs"
+          $arguments = @('-m', 'build_tools.package_release', 'assemble', $appx, $cer, (Join-Path $work 'release'))
+          foreach ($name in 'Microsoft.VCLibs.x64.14.00.appx', 'Microsoft.VCLibs.x64.14.00.Desktop.appx') {
+            $found = @(Get-ChildItem $sdks -Recurse -Filter $name | Where-Object { $_.FullName -match '\\Retail\\x64\\' })
+            if ($found.Count -ne 1) { throw "Expected one retail x64 $name on the runner." }
+            $arguments += @('--dependency', $found[0].FullName)
+          }
+          python @arguments
+          Get-Content "$work/release/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gabebox-release
+          path: |
+            ${{ runner.temp }}/gabebox-package/release/
+            ${{ runner.temp }}/gabebox-layout/build-inputs.txt
+          if-no-files-found: error
+      - name: Create the draft release
+        if: env.CREATE_RELEASE == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "gabebox-v$env:VERSION"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists. Choose a new version." }
+          $global:LASTEXITCODE = 0
+          $inputs = Get-Content (Join-Path $env:RUNNER_TEMP 'gabebox-layout\build-inputs.txt') -Raw
+          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $text = @(
+            'Built by the [GabeBox release workflow](' + "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID" + ').',
+            'This draft has not been verified on a console yet.',
+            '',
+            '```',
+            $inputs.TrimEnd(),
+            '```'
+          ) -join "`n"
+          [IO.File]::WriteAllText($notes, $text + "`n")
+          $release = Join-Path $env:RUNNER_TEMP 'gabebox-package\release'
+          $uploads = @(Get-ChildItem $release -File -Recurse | ForEach-Object { $_.FullName })
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --draft --target $env:GITHUB_SHA `
+            --title "GabeBox $env:VERSION" --notes-file $notes --generate-notes @uploads
+          if ($LASTEXITCODE) { throw 'Could not create the draft release.' }

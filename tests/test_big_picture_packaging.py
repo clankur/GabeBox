@@ -1541,6 +1541,43 @@ class BigPicturePackageTests(unittest.TestCase):
         self.assertEqual((self.layout / "SlayConsoleDiagnostic$1.class").read_bytes(), b"class bytes")
         self.assertFalse((self.layout / "AppxBlockMap.xml").exists())
 
+    def test_published_release_base_regenerates_its_bridge_and_needs_a_newer_version(self):
+        base = self.work / "GabeBox_1.1.0.0_x64.appx"
+        manifest = MANIFEST.replace(b'Name="XboxPortabilityProbe.BigPicture"',
+                                    b'Name="XboxPortabilityProbe.ChildProcess.SteamCore" Version="1.1.0.0"')
+        with ZipFile(base, "w") as package:
+            package.writestr("AppxManifest.xml", manifest)
+            package.writestr("ValveClient/steamui/xbox/bridge.js", b"bridge from the published release")
+        pinned = {hashlib.sha256(base.read_bytes()).hexdigest(): "1.1.0.0"}
+        with patch.dict(release_layout.__globals__, VERIFIED_BASES=pinned):
+            for version in ("1.0.260.0", "1.1.0.0"):
+                layout = self.work / version
+                layout.mkdir()
+                with self.assertRaisesRegex(ValueError, "upgrade version"):
+                    release_layout(base, layout, version)
+            self.layout.mkdir()
+            release_layout(base, self.layout, "1.2.0.0")
+        self.assertIn(b'Version="1.2.0.0"', (self.layout / "AppxManifest.xml").read_bytes())
+        self.assertFalse((self.layout / "ValveClient").exists())
+
+    def test_big_picture_page_is_staged_once(self):
+        self.layout.mkdir()
+        page = self.layout / "steam-signin.html"
+        source = b'<html lang="en">\n<body>\n    <script src="steam-signin.js"></script>\n</body>\n</html>\n'
+        page.write_bytes(source)
+        library_builder.stage_big_picture_page(page)
+        staged = page.read_bytes()
+        self.assertIn(b'<html lang="en" data-steam-big-picture="true">', staged)
+        self.assertIn(b'<script src="big-picture-webview.js"></script>\n    <script src="steam-signin.js">', staged)
+        # A published release base already has the change; staging again leaves it as it is.
+        library_builder.stage_big_picture_page(page)
+        self.assertEqual(page.read_bytes(), staged)
+        for broken in (source.replace(b"steam-signin.js", b"other.js"),
+                       staged.replace(b'<html lang="en" data-steam-big-picture="true">', b'<html lang="en">')):
+            page.write_bytes(broken)
+            with self.assertRaisesRegex(ValueError, "sign-in entry page"):
+                library_builder.stage_big_picture_page(page)
+
 
 if __name__ == "__main__":
     unittest.main()
