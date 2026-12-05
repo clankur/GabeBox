@@ -1175,7 +1175,7 @@ The magenta roads seen in run A2 were the separate lighting-probe tint, not the 
 - `light-grid-slots-1024-overlay.json` / `.bin` now declares the cap in the build-matched profile: `mov r14d, 0x400` at RVA `0x17233A6`, the `LightGridManager` slot count. The base recipe carried it before, so a diagnostic package could silently drop it.
 - The overlay replaces the identical existing entry. The staged recipe is byte-identical (`748e3130…`), so the change is idempotent.
 - `tests/test_spider_profile_overlays.py` pins the offset and the patch bytes.
-- The play loader snapshot (`analysis/spider-man-play-loader/`, mode `play`) builds the installed loader `29c66e2a…`.
+- The play loader snapshot (`runtime/win32/spider-man-loader/`, mode `play`) builds the installed loader `29c66e2a…`.
 
 **Installed play build.** `1.0.63026.0`, appx SHA-256 `6788e5f3…`:
 
@@ -1359,7 +1359,7 @@ No console time was used. The analysis is static, on the verified `Spider-Man.ex
 
 **The change.** Commits `75cd264`, `583f1cb` and `0807bde`. Every option is off by default.
 
-- **`-DPSO_SKIP_WARMUP=1`** (`analysis/spider-man-play-loader/pso-warmup.h`):
+- **`-DPSO_SKIP_WARMUP=1`** (`runtime/win32/spider-man-loader/pso-warmup.h`):
   - A read-only `CreateFileW` or `GetFileAttributesW` of `xbox0.pso` returns `ERROR_FILE_NOT_FOUND`.
   - Write opens go to `xbox0.pso.session`, truncated on the run's first open. The player's list is not touched, and removing the define restores the warm-up.
   - Records: `asset pso-warmup hidden` and `asset pso-warmup session-open ok|error=`.

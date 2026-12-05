@@ -42,8 +42,8 @@ class SmallArrayCopyTests(unittest.TestCase):
             self.assertLess(body.index('XboxSacForget(*out);'), body.index('XboxSacPatchList('))
 
     def test_play_loader_installs_it(self):
-        trace = (ROOT / 'analysis/spider-man-play-loader/trace.c').read_text()
-        allocs = (ROOT / 'analysis/spider-man-play-loader/allocs.h').read_text()
+        trace = (ROOT / 'runtime/win32/spider-man-loader/trace.c').read_text()
+        allocs = (ROOT / 'runtime/win32/spider-man-loader/allocs.h').read_text()
         self.assertLess(trace.index('#include "d3d12-small-array-copy.h"'), trace.index('#include "allocs.h"'))
         self.assertIn('XboxSacInstall((ID3D12Device *)startupDevice, (XboxSacPlacedFn)allocOriginal[29])', trace)
         self.assertIn('XboxSacNotePlaced(heap, offset, desc, (ID3D12Resource *)*out);', allocs)

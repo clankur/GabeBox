@@ -18,7 +18,7 @@ WIN32_ADAPTERS = frozenset({
     "XboxWin32Dxgi.dll",
     "XboxWin32GdiPlus.dll",
     "XboxWin32HostedDisplay.dll", "XboxWin32Input.dll", "XboxWin32LoaderTrace.dll", "XboxWin32PlayerPrefs.dll",
-    "XboxWin32SteamDiscovery.dll", "XboxWin32StorageTrace.dll", "XboxWin32Timer.dll", "XboxWin32Unity.dll",
+    "XboxWin32SpiderTrace.dll", "XboxWin32SteamDiscovery.dll", "XboxWin32StorageTrace.dll", "XboxWin32Timer.dll", "XboxWin32Unity.dll",
     "XboxWin32Window.dll", "XboxWin32XInput910.dll", "ktmw32.dll",
 })
 

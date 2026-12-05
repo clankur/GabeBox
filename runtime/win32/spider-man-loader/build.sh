@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build the Spider-Man play loader (XboxWin32LoaderTrace.dll) from this snapshot.
+# Build the Spider-Man play loader (XboxWin32SpiderTrace.dll) from this snapshot.
 #
-#   analysis/spider-man-play-loader/build.sh OUTDIR [play|measure] [extra clang flags]
+#   runtime/win32/spider-man-loader/build.sh OUTDIR [play|measure] [extra clang flags]
 #
 # play     (default) 4 pipeline-compile slots plus 2 while at least 768 MiB of commit is available (boot),
 #          render/main-thread compiles first and replay compiles only when no title compile waits,
@@ -37,7 +37,7 @@
 # each recorded build.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
+root=$(cd "$here/../../.." && pwd)
 out=$1; mode=${2:-play}; [ $# -ge 2 ] && shift 2 || shift 1
 MINGW=${MINGW:-/opt/homebrew/opt/mingw-w64/toolchain-x86_64/x86_64-w64-mingw32}
 LLD_LINK=${LLD_LINK:-lld-link}; DLLTOOL=${DLLTOOL:-llvm-dlltool}
@@ -56,6 +56,6 @@ clang --target=x86_64-w64-mingw32 -isystem "$MINGW/include" -O2 -D_WIN32_WINNT=0
     -I"$here" -I"$root/runtime/win32" -c "$here/trace.c" -o "$out/trace.o"
 $DLLTOOL -m i386:x86-64 -d "$here/ntdll-eh.def" -l "$out/ntdll-eh.lib"
 $LLD_LINK /nologo /machine:x64 /subsystem:windows,10.00 /appcontainer /dynamicbase /nxcompat /highentropyva \
-    /nodefaultlib /Brepro /dll /noentry /def:"$here/trace.def" /out:"$out/XboxWin32LoaderTrace.dll" "$out/trace.o" \
+    /nodefaultlib /Brepro /dll /noentry /def:"$here/trace.def" /out:"$out/XboxWin32SpiderTrace.dll" "$out/trace.o" \
     "$WINDOWSAPP_LIB" "$MINGW/lib/libbcrypt.a" "$out/ntdll-eh.lib"
-shasum -a 256 "$out/XboxWin32LoaderTrace.dll"
+shasum -a 256 "$out/XboxWin32SpiderTrace.dll"

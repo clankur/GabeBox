@@ -59,6 +59,10 @@ def read_manifest(path=MANIFEST):
         profile = title.get("profile")
         if not isinstance(profile, str) or Path(profile).is_absolute() or ".." in Path(profile).parts:
             raise ValueError(f"Use a profile directory inside the repository for {app}.")
+        source_profile = title.get("source_profile")
+        if source_profile is not None and (not isinstance(source_profile, str) or Path(source_profile).is_absolute()
+                                           or ".." in Path(source_profile).parts):
+            raise ValueError(f"Use a source fingerprint list inside the repository for {app}.")
         generated = title.get("generated", {})
         if not isinstance(generated, dict) or not generated:
             raise ValueError(f"List the generated recipe files for {app}.")
@@ -70,7 +74,7 @@ def read_manifest(path=MANIFEST):
 
 
 def assemble_profiles(titles, title_data, work, root=ROOT):
-    """Copy each checked-in profile and its pinned generated files into work/APPID.
+    """Copy each checked-in profile, its source fingerprint list and its pinned generated files into work/APPID.
 
     Returns the --surfaceless-profile and --win32-trial-profile entries for prepare_layout.
     """
@@ -95,6 +99,9 @@ def assemble_profiles(titles, title_data, work, root=ROOT):
             if not file.is_file() or sha256(file) != digest:
                 raise ValueError(f"Title data {name} is missing or differs from its pinned SHA-256.")
             shutil.copyfile(file, target / name)
+        if title.get("source_profile"):
+            # prepare_layout stages it as the title's source fingerprint list.
+            shutil.copyfile(root / title["source_profile"], target / f"steam-win32-source-{app}.json")
         if title.get("surfaceless", False):
             surfaceless.append(f"{app}={title['build']}")
         trials.append(f"{app}={target}")
@@ -143,6 +150,9 @@ def required_members(titles=None):
     for title in titles:
         app = title["app_id"]
         names.update((f"steam-win32-shadow-{app}.txt", *title["generated"]))
+        adapters = ROOT / title["profile"] / f"steam-win32-adapters-{app}.json"
+        if adapters.is_file():
+            names.update(json.loads(adapters.read_text(encoding="utf-8"))["required_adapters"])
         if title.get("surfaceless", False):
             names.add(f"steam-sdl-surfaceless-{app}.txt")
     return names

@@ -74,7 +74,7 @@ class SpiderProfileOverlayTests(unittest.TestCase):
         self.assertIn(f'load_flags="{load}"', script)
         self.assertRegex(script, r'play\) mode_flags="[^"]*\$load_flags[^"]*"')
         self.assertRegex(script, r'measure\) mode_flags="[^"]*\$load_flags[^"]*"')
-        source = (ROOT / 'analysis/spider-man-play-loader/trace.c').read_text(encoding='utf-8')
+        source = (ROOT / 'runtime/win32/spider-man-loader/trace.c').read_text(encoding='utf-8')
         # The loader reports the smaller hosted monitor before the game queries displays.
         self.assertIn('#if defined(HOSTED_RENDER_WIDTH) && defined(HOSTED_RENDER_HEIGHT)', source)
         self.assertIn('L"XBOX_SDL_RENDER_WIDTH", L"XBOX_SDL_RENDER_HEIGHT"', source)

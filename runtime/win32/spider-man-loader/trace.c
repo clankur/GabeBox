@@ -1050,7 +1050,7 @@ HMODULE WINAPI XboxLoadLibraryExA(LPCSTR name, HANDLE file, DWORD flags) {
         if (SameName(name, "sl.interposer.dll") &&
                 GetEnvironmentVariableW(L"XBOX_WIN32_STREAMLINE_UNAVAILABLE", option, ARRAYSIZE(option)) == 1 &&
                 option[0] == L'1') {
-            result = LoadPackagedLibrary(L"XboxWin32LoaderTrace.dll", 0);
+            result = LoadPackagedLibrary(L"XboxWin32SpiderTrace.dll", 0);
             if (result) {
                 error = previous;
                 const char trace[] = "asset streamline-delay-load=unavailable-adapter\r\n";
@@ -2810,7 +2810,17 @@ HANDLE WINAPI XboxTraceCreateFileW(LPCWSTR path, DWORD access, DWORD share, LPSE
     const LPCWSTR selected = mapped ? mapped : creation == OPEN_EXISTING && !(access & ~readAccess) && !(attributes & FILE_FLAG_DELETE_ON_CLOSE)
         ? RoutePreparedAsset(path, prepared, ARRAYSIZE(prepared), &asset) : path;
     HANDLE result = CreateFileW(selected, access, share, security, creation, attributes, templateFile);
-    const DWORD error = GetLastError();
+    DWORD error = GetLastError();
+    if (asset && result == INVALID_HANDLE_VALUE && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+        // The prepared overlay is generated from the player's own install and is not part of a
+        // release package. Without it the game reads its stock asset (an unprepared TOC never
+        // names the prepared archives), instead of failing the open and faulting later.
+        RecordPreparedAssetOpen(asset, FALSE, error);
+        AppendTrace("asset prepared-asset-fallback=stock\r\n", 37);
+        asset = 0;
+        result = CreateFileW(path, access, share, security, creation, attributes, templateFile);
+        error = GetLastError();
+    }
     if (asset >= 2 && result != INVALID_HANDLE_VALUE)
         InterlockedExchangePointer(&preparedArchiveHandles[asset - 2], result);
     if (asset) RecordPreparedAssetOpen(asset, result != INVALID_HANDLE_VALUE, error);

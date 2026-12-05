@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COPIES = ('runtime/win32/demand-commit.h', 'analysis/spider-man-play-loader/demand-commit.h')
+COPIES = ('runtime/win32/demand-commit.h', 'runtime/win32/spider-man-loader/demand-commit.h')
 
 
 def function(text, signature):

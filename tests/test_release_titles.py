@@ -44,6 +44,19 @@ class ReleaseTitlesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release_titles.assemble_profiles([entry], data, tmp / "work2", root=tmp)
 
+    def test_stages_source_profile_and_requires_declared_adapters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "p").mkdir()
+            (tmp / "p" / "steam-win32-shadow-427520.txt").write_text("26700955\n", encoding="ascii")
+            (tmp / "source.json").write_text('{"26700955": []}')
+            (tmp / "steam-win32-shadow-427520.xwp").write_bytes(b"x")
+            entry = {**title(None, b"x"), "source_profile": "source.json"}
+            release_titles.assemble_profiles([entry], tmp, tmp / "work", root=tmp)
+            self.assertEqual((tmp / "work/427520/steam-win32-source-427520.json").read_text(), '{"26700955": []}')
+        spider = next(entry for entry in release_titles.read_manifest() if entry["app_id"] == "1817070")
+        self.assertIn("XboxWin32SpiderTrace.dll", release_titles.required_members([spider]))
+
     def test_rejects_profile_for_another_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
