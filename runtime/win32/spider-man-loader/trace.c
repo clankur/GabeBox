@@ -2618,9 +2618,9 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
     // Overlays the host generated from this install (runtime/win32/spider-man-assets): the
     // reference runtime TOC and every local_*.dsar archive it names, in one directory. The host
     // sets the variable only after the generator verified every file.
-    WCHAR generated[600];
-    const DWORD generatedSize = GetEnvironmentVariableW(L"XBOX_WIN32_PREPARED_ASSETS", generated, ARRAYSIZE(generated));
-    const BOOL useGenerated = generatedSize && generatedSize < ARRAYSIZE(generated);
+    // Read straight into the caller's buffer: the loader is freestanding and has no stack probes.
+    const DWORD generatedSize = GetEnvironmentVariableW(L"XBOX_WIN32_PREPARED_ASSETS", destination, capacity);
+    const BOOL useGenerated = generatedSize && generatedSize < capacity;
     DWORD baseLength = 0;
     while (base[baseLength]) ++baseLength;
     if (useGenerated && !kind && baseLength > 11 && baseLength < 64 &&
@@ -2663,8 +2663,7 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
             SetLastError(previous);
             return path;
         }
-        DWORD i = 0;
-        for (; i < generatedSize; ++i) destination[i] = generated[i];
+        DWORD i = generatedSize;
         destination[i++] = L'\\';
         for (DWORD j = 0; j < nameLength; ++j) destination[i++] = name[j];
         destination[i] = 0;
