@@ -2228,3 +2228,13 @@ The player's saves were backed up first and restored byte for byte afterwards. S
 The reference runtime TOC leaves the 13 authored-LOD vehicle models that the dev overlay trimmed on their original archives. The world still fits within the memory limit.
 
 The old `Win32AssetOverlay-1817070-23986256-e64d5bc6139e.dsar` (854 MB) in the Steam library is no longer read. It stays in place until the player chooses to remove it.
+
+### Independent verification (December 5, lease #300)
+
+A separate verifier re-ran package `1.1.1.4` (run `1796514625104`):
+
+- **Second launch.** `steam_asset_preparation=ready`, exit 0 in 94 ms, with `ready: verified outputs unchanged`. The first launch took 90,656 ms.
+- **Loader.** The trace recorded `prepared-toc-open=ok` once, `prepared-archive-open=ok` once and `prepared-model-open=ok` 11 times: 13 opens, all with code 0, and no `prepared-asset-fallback=stock`. The trace doesn't print the opened paths. The folder comes from `RoutePreparedAsset`, which routes `local_*.dsar` only when `XBOX_WIN32_PREPARED_ASSETS` is set.
+- **Memory.** The verifier took about 7 minutes of open-world swinging along the waterfront. Peak commit was 4,894 MiB (loader: `peak-mib=4898 avail-mib=355`, limit 5,120 MiB), with no `lazy-commit-failed`. Peak headroom is about 220 MiB.
+- **Visual cost.** Some textures are visibly low resolution, including props in the apartment and some building facades. The reference recipes reduce those textures.
+- **Not separated in this run.** A physical controller was active during the run, so the new-game path and controller attribution weren't checked independently. Audio initialized (`xaudio27-create-mastering-voice` returned 0). Nobody confirmed a named sound in this run. Save and reload, return to the library and FPS weren't measured.
