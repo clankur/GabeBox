@@ -25,9 +25,10 @@
     (window.webpackChunksteamui ||= []).push([['xbox-app-overview'], {}, require => {
         runtime = require;
         if (xboxSteamReleaseVersion === 1794536281) {
-            // sp.js registers the app-actions module in chunk 3714. Run
+            // sp.js registers the parental and app-actions modules in chunk 3714. Run
             // after registration and before the awaited import executes it.
             require.O(undefined, [3714], () => {
+                installXboxStoreDisabled(require);
                 installXboxCloudBackup(require, send, appId => !activeApp && cloudBackupApps.get(appId));
             }, 1);
         }
