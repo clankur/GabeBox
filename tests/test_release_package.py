@@ -124,12 +124,15 @@ class AssembleTests(unittest.TestCase):
         package_release.assemble(appx, self.cer, output, [self.desktop()])
         files = sorted(p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file())
         self.assertEqual(files, [
-            "Dependencies/x64/Microsoft.VCLibs.x64.14.00.Desktop.appx",
             "GabeBox_1.0.300.0_x64.appx", "GabeBox_1.0.300.0_x64.cer", "GabeBox_1.0.300.0_x64.zip",
-            "SHA256SUMS"])
+            "Microsoft.VCLibs.x64.14.00.Desktop.appx", "SHA256SUMS"])
         with ZipFile(output / "GabeBox_1.0.300.0_x64.zip") as bundle:
-            self.assertEqual(sorted(bundle.namelist()), files[:3])
-        sums = (output / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual(sorted(bundle.namelist()), [
+                "Dependencies/x64/Microsoft.VCLibs.x64.14.00.Desktop.appx",
+                "GabeBox_1.0.300.0_x64.appx", "GabeBox_1.0.300.0_x64.cer"])
+        raw = (output / "SHA256SUMS").read_bytes()
+        self.assertNotIn(b"\r", raw)
+        sums = raw.decode("ascii").splitlines()
         self.assertEqual(len(sums), 4)
         for line in sums:
             digest, name = line.split("  ")
