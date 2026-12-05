@@ -54,6 +54,19 @@
                 movie.settle(true);
             });
             video.addEventListener("error", function () { movie.settle(false); });
+            // Decoding holds a few hundred MB in this process while Big Picture still
+            // warms up. Keep the final frame as a picture and let the decoder go.
+            video.addEventListener("ended", function () {
+                if (startupMovie !== movie) return;
+                try {
+                    var still = document.createElement("canvas");
+                    still.width = video.videoWidth;
+                    still.height = video.videoHeight;
+                    still.getContext("2d").drawImage(video, 0, 0, still.width, still.height);
+                    layer.appendChild(still);
+                } catch (_) { /* Without the still frame the layer stays black. */ }
+                releaseStartupVideo(movie);
+            });
             layer.appendChild(video);
             var downloaded = clientSetup === "ready";
             var folder = downloaded ? Windows.Storage.ApplicationData.current.localFolder :
@@ -85,17 +98,23 @@
             if (playing && typeof playing.then === "function") playing.then(null, function () { movie.settle(false); });
         } catch (_) { movie.settle(false); }
     }
+    function releaseStartupVideo(movie) {
+        try {
+            movie.video.pause();
+            movie.video.removeAttribute("src");
+            movie.video.load();
+        } catch (_) { /* The element is removed regardless. */ }
+        if (movie.video.parentNode) movie.video.parentNode.removeChild(movie.video);
+        if (movie.url) URL.revokeObjectURL(movie.url);
+        movie.url = null;
+    }
     function stopStartupMovie() {
         var movie = startupMovie;
         if (!movie) return;
         startupMovie = null;
         movie.settle(false);
-        try {
-            movie.video.pause();
-            movie.video.removeAttribute("src");
-        } catch (_) { /* The layer is removed regardless. */ }
+        releaseStartupVideo(movie);
         if (movie.layer.parentNode) movie.layer.parentNode.removeChild(movie.layer);
-        if (movie.url) URL.revokeObjectURL(movie.url);
     }
     // Asked by Valve's renderer at its start: "played" lets it skip its own copy.
     function startupMovieState() {

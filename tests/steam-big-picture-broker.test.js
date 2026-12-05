@@ -178,7 +178,7 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         "prerequisite-other-account", "prerequisite-request", "early-catalog", "early-catalog-other-account",
         "primary-activation", "startpage-activation-unavailable"]) {
         const elements = new Map();
-        const statuses = [], movies = [];
+        const statuses = [], movies = [], videos = [];
         const movieFile = {name: "bigpicture_startup.webm"};
         const rootAttributes = {"data-steam-big-picture": "true"};
         if (outcome === "primary-activation") rootAttributes["data-steam-primary-xaml"] = "true";
@@ -196,14 +196,20 @@ test("integrated sign-in goes directly to the Valve host, including when startup
                 return elements.get(id);
             },
             createElement(tag) {
-                return {
+                const created = {
                     tagName: tag.toUpperCase(), hidden: false, plays: 0, attributes: {}, listeners: {},
                     setAttribute(name, value) { this.attributes[name] = value; },
                     removeAttribute(name) { if (name === "src") delete this.src; },
                     addEventListener(type, listener) { this.listeners[type] = listener; },
                     appendChild(child) { child.parentNode = this; (this.children ||= []).push(child); },
-                    play() { this.plays++; this.playedSource = this.src; return Promise.resolve(); }, pause() { this.paused = true; }
+                    removeChild(child) { child.parentNode = null; this.children = this.children.filter(item => item !== child); },
+                    play() { this.plays++; this.playedSource = this.src; return Promise.resolve(); }, pause() { this.paused = true; },
+                    load() { this.reloads = (this.reloads || 0) + 1; },
+                    videoWidth: 1920, videoHeight: 1200,
+                    getContext() { const canvas = this; return {drawImage(source) { canvas.drawn = source; }}; }
                 };
+                if (tag === "video") videos.push(created);
+                return created;
             },
             createDocumentFragment() { return {}; },
             body: {
@@ -387,7 +393,7 @@ test("integrated sign-in goes directly to the Valve host, including when startup
             assert.equal(movies.length, 1);
             assert.equal(movies[0].parentNode, null);
             assert.equal(movies[0].hidden, true);
-            assert.equal(movies[0].children[0].plays, 0);
+            assert.equal(videos[0].plays, 0);
         }
         if (outcome === "session-fallback") {
             assert.match(latestReport, /steam_session_restore=fallback\r\nsteam_qr_challenge=failed/);
@@ -427,8 +433,8 @@ test("integrated sign-in goes directly to the Valve host, including when startup
         assert.equal(statuses.some(item => /Opening Steam Big Picture/.test(item.textContent)), false);
         if (outcome !== "missing") {
             assert.equal(movies.length, 1);
-            assert.equal(movies[0].children[0].playedSource, "blob:bigpicture_startup.webm");
-            assert.equal(movies[0].children[0].plays, 1);
+            assert.equal(videos[0].playedSource, "blob:bigpicture_startup.webm");
+            assert.equal(videos[0].plays, 1);
         }
         if (earlyCatalog) {
             assert.equal(statuses[0].hidden, true);
@@ -471,9 +477,19 @@ test("integrated sign-in goes directly to the Valve host, including when startup
             activeBroker.startupMovie().then(value => { state = value; });
             await new Promise(resolve => setImmediate(resolve));
             assert.equal(state, undefined);
-            movies[0].children[0].listeners.playing();
+            videos[0].listeners.playing();
             await new Promise(resolve => setImmediate(resolve));
             assert.equal(state, "played");
+            // At its end the movie leaves its last frame as a still and frees the decoder.
+            videos[0].listeners.ended();
+            const still = movies[0].children.find(child => child.tagName === "CANVAS");
+            assert.equal(still.drawn, videos[0]);
+            assert.deepEqual([still.width, still.height], [1920, 1200]);
+            assert.equal(videos[0].parentNode, null);
+            assert.equal(videos[0].src, undefined);
+            assert.equal(videos[0].reloads, 1);
+            assert.equal(movies[0].hidden, false);
+            assert.equal(await activeBroker.startupMovie(), "played");
             finishWarmup();
             await new Promise(resolve => setImmediate(resolve));
             assert.equal(statuses[0].hidden, true);
@@ -495,7 +511,7 @@ test("integrated sign-in goes directly to the Valve host, including when startup
             assert.match(statuses[0].textContent, /Reopen/);
             assert.equal(statuses[0].hidden, false);
             assert.equal(movies[0].parentNode, null);
-            assert.equal(movies[0].children[0].paused, true);
+            assert.equal(videos[0].paused, true);
         }
         if (outcome === "mounted-storage") {
             assert.equal(calls[0][0].installed, true);
