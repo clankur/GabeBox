@@ -36,7 +36,7 @@ The release contains no Valve files. GabeBox downloads Valve's Steam client from
 5. On the dependency step, select **Choose file** and add `Microsoft.VCLibs.x64.14.00.appx`. Repeat for `Microsoft.VCLibs.x64.14.00.Desktop.appx`. Select **Next**, then **Start**.
 6. Wait for **Package successfully registered**, then select **Done**. GabeBox now appears in **My games & apps** and in Dev Home.
 
-Device Portal can also be scripted. From a checkout of this repository, `python3 -m tools.xbox_deploy deploy GabeBox_<version>_x64.appx --dependency Microsoft.VCLibs.x64.14.00.appx --dependency Microsoft.VCLibs.x64.14.00.Desktop.appx` performs the same install. See [Deploy and sign in](../README.md#deploy-and-sign-in) for its one-time setup.
+Device Portal can also be scripted. From a checkout of this repository, `python3 -m tools.xbox_deploy deploy GabeBox_<version>_x64.appx --dependency Microsoft.VCLibs.x64.14.00.appx --dependency Microsoft.VCLibs.x64.14.00.Desktop.appx` performs the same install. See [Deploy and sign in](BUILDING.md#deploy-a-package-you-built) for its one-time setup.
 
 ## Set GabeBox to Game
 
@@ -73,4 +73,4 @@ Uninstalling GabeBox from Dev Home deletes its app data, including the Steam sig
 | A game will not start or shows a black screen | Compatibility is per game and per Steam build. Check [What works](../README.md#what-works) and the [game launch guide](GAME-LAUNCH.md). |
 | Xbox One | GabeBox is built for Series X and Series S. Xbox One consoles may work but are untested. |
 
-For build instructions, see [Build from source](../README.md#build-from-source). For maintainers, [Publish a release](../README.md#publish-a-release) describes how release assets are produced.
+For build instructions, see [Build from source](BUILDING.md#build-from-source). For maintainers, [Publish a release](BUILDING.md#3-publish-a-release) describes how release assets are produced.
