@@ -2238,3 +2238,19 @@ A separate verifier re-ran package `1.1.1.4` (run `1796514625104`):
 - **Memory.** The verifier took about 7 minutes of open-world swinging along the waterfront. Peak commit was 4,894 MiB (loader: `peak-mib=4898 avail-mib=355`, limit 5,120 MiB), with no `lazy-commit-failed`. Peak headroom is about 220 MiB.
 - **Visual cost.** Some textures are visibly low resolution, including props in the apartment and some building facades. The reference recipes reduce those textures.
 - **Not separated in this run.** A physical controller was active during the run, so the new-game path and controller attribution weren't checked independently. Audio initialized (`xaudio27-create-mastering-voice` returned 0). Nobody confirmed a named sound in this run. Save and reload, return to the library and FPS weren't measured.
+
+### Open-world hitches with the prepared overlays (December 6, lease #301)
+
+The traversal sample used package `1.1.1.5`, which is the `1.1.1.4` layout plus `fhd-measure.txt`. It started a new game in an empty slot and swung and climbed for 255 seconds by remote input, from 00:05:55Z. No screenshots or process sampling ran during the window. The Device Portal screenshots taken in the verifier run stall presentation for about half a second each, so some of the hitches seen then came from the measurement itself.
+
+`tools.measure --stutter --producer-log` results, with hardware shared textures at 1280×720 internal and 1920×1080 output:
+
+| Measure | Value |
+| --- | --- |
+| Average FPS | 58.6 |
+| Frame time (p50 / p95 / p99) | 16.7 / 18.2 / 19.7 ms |
+| Frames over 33 ms | 50 (11.8 per minute); 40 of them, all under 100 ms, have no recorded cause |
+| Frames over 100 ms | 8 (1.9 per minute), all attributed to pipeline compiles (4.6 s in total) |
+| Worst frame | 904 ms |
+
+All eight long frames fell between 00:07:09Z and 00:07:42Z, about 75 seconds into traversal. The remaining 2.5 minutes had none. The render thread compiled 10 new pipelines (`replay=1`) for 100 ms or more. Replay finished with `replayed=507 hits=73 misses=2055 wall-ms=109905`. This matches the first-use pipeline hitches recorded earlier: the remaining fixes are a larger seeded pipeline database and asynchronous first-use compiles. It isn't caused by the overlays or by the profiling.
