@@ -4,7 +4,7 @@
 
 **Turn your Xbox into a GabeCube.**
 
-GabeBox aims to bring Valve's SteamOS experience to Xbox Series X, Series S and Xbox One in Developer Mode, wherever UWP apps run. Boot into a controller-first Steam Big Picture library, sign in with Steam Guard, install games you already own, and play them locally on the console.
+GabeBox aims to bring Valve's SteamOS experience to Xbox Series X, Series S and Xbox One in Developer Mode, wherever UWP apps run.
 
 GabeBox adapts desktop windowing, graphics, audio and controller input so supported Windows games can run on the Xbox. It is a library for the games you already own. Buy games with the Steam app on your phone, Steam on a PC, or [store.steampowered.com](https://store.steampowered.com/), and they appear in your GabeBox library, ready to install.
 
