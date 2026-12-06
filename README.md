@@ -48,26 +48,28 @@ Step-by-step instructions, including troubleshooting, are in the [install guide]
 
 ## Compatibility
 
-GabeBox is tested on Xbox Series X (OS `26100.9673`). Games are covered one title and one Steam build at a time, so a game not listed here may not work yet. Results below come from the `1.0.232` development series.
+GabeBox is tested on Xbox Series X (OS `26100.9691`). Games are covered one title and one Steam build at a time, so a game not listed here may not work yet. Every release includes profiles for Slay the Spire 2, Spider-Man, Factorio and Hades.
 
 | Game | Status on Xbox Series X |
 | --- | --- |
-| **Slay the Spire** | Playable. Stock **Play** continued a Cloud-restored run to floor 34 at 59.90 FPS (1920 × 1080). Combat and audio need a recheck on the current build. [Details](analysis/steam-ui-cloud-performance.md#xbox-acceptance) |
-| **Stardew Valley** | Reached the title menu and averaged 59.97 FPS during outdoor movement on earlier builds. Not rechecked on `1.0.232`. [Details](analysis/big-picture-reliability.md#game-launches-and-returns) |
+| **Slay the Spire 2** | Playable. Menus, combat, controller input, save and reload, and return to the library work. Active combat averaged 59.97 FPS at 1920 × 1080. First-use stalls remain, and co-op multiplayer is untested. [Details](analysis/slay-the-spire-2-compatibility.md#coverage-status) |
+| **Slay the Spire** | Stock **Play** continued a Cloud-restored run to floor 34 at 59.90 FPS (1920 × 1080). Combat and audio need a recheck on the current build. [Details](analysis/steam-ui-cloud-performance.md#xbox-acceptance) |
+| **Marvel's Spider-Man Remastered** | Release builds prepare the game's world files on the console. A new game reaches the opening swing and rooftop tutorial, and a 4-minute open-world swing averaged 58.6 FPS (1280 × 720 internal, 1920 × 1080 output) with occasional pipeline-compile hitches. Some textures are low resolution. [Details](analysis/spider-man-compatibility.md#release-builds-prepare-the-world-overlays-on-the-xbox-december-5) |
+| **Factorio** | Reaches gameplay at the crash site with the build-matched profile, averaging 58.97 FPS. Physical mouse input is unavailable, so play is limited to the controller. [Details](analysis/steam-compatibility.md#factorio-input-and-loader-trial) |
 | **Hades** | Controller gameplay works with its build-matched profile, averaging 56.03 FPS with visible hitches. Not rechecked since a runtime reorganization. [Details](analysis/hades-compatibility.md) |
-| **Marvel's Spider-Man Remastered** | Enters the world and responds to camera input at 51.23 FPS. Surfaces are missing and the player character is not clearly visible. [Details](analysis/spider-man-compatibility.md#world-entry-recovery-after-the-runtime-restructure) |
+| **Stardew Valley** | Reached the title menu and averaged 59.97 FPS during outdoor movement on earlier builds. Not rechecked on current builds. [Details](analysis/big-picture-reliability.md#game-launches-and-returns) |
 
 Progress on other titles is tracked in the [compatibility investigations](analysis/steam-compatibility.md). A title counts as supported only after gameplay, controller input, audio, save and reload, and return to the library are verified on a recorded game and runtime build.
 
 ## Limitations
 
-- **Experimental and per-game.** Coverage grows one title at a time; many Windows games do not launch yet. Factorio, Unity titles and the DOS runtime for X-COM still need work, and 32-bit x86 titles such as Terraria need a shared 32-bit runtime.
-- **Performance.** The goal is a sustained 60 FPS at 1080p. Hades and Spider-Man currently fall short. Games with their own frame caps or fixed resolutions keep them.
+- **Experimental and per-game.** Coverage grows one title at a time; many Windows games do not launch yet. Unity titles and the DOS runtime for X-COM still need work, and 32-bit x86 titles such as Terraria need a shared 32-bit runtime.
+- **Performance.** The goal is a sustained 60 FPS at 1080p. Hades, Spider-Man and Factorio currently fall short, and Slay the Spire 2 has first-use stalls. Games with their own frame caps or fixed resolutions keep them.
 - **Series S and Xbox One.** Series S is unverified. Xbox One runs UWP apps in Developer Mode, so GabeBox can install there, but it is untested and its older CPU and GPU would lower game performance.
 - **Mouse.** Dev Mode apps cannot read a physical Xbox mouse, so games are played with a controller. [Mouse input finding](analysis/xbox-mouse-input.md)
 - **Steam Input and overlay.** Steam-owned controller remapping is untested, and the Play → overlay → Resume → Exit cycle is unverified on a physical controller.
 - **Downloads.** Downloads run in the order queued, and each runs to completion.
-- **Saves.** Steam Cloud backup and restore are verified only for Slay the Spire. Test other games before relying on them.
+- **Saves.** Steam Cloud backup and restore are verified for Slay the Spire, and Slay the Spire 2 saves persist locally. Upload to Steam Cloud is unchecked for other games, so test them before relying on them.
 - **Store.** Purchases happen on Steam's phone app, PC client or website.
 - **Dev Mode constraints.** Games share a memory budget with the system, and the console must stay in Developer Mode.
 
