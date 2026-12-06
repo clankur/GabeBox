@@ -6,7 +6,7 @@
 
 GabeBox brings Valve's Steam Big Picture experience to Xbox Series X and Series S in Developer Mode. Sign in with Steam Guard, install games you already own, and play them locally on the console with a controller.
 
-GabeBox adapts desktop windowing, graphics, audio and controller input so supported Windows games can run on the Xbox. It is a library for the games you own, not a store: the Steam Store is turned off inside GabeBox. To buy a game, use the Steam app on your phone, Steam on a PC, or [store.steampowered.com](https://store.steampowered.com/). The game then appears in your GabeBox library, ready to install.
+GabeBox adapts desktop windowing, graphics, audio and controller input so supported Windows games can run on the Xbox. It is a library for the games you already own. Buy games with the Steam app on your phone, Steam on a PC, or [store.steampowered.com](https://store.steampowered.com/), and they appear in your GabeBox library, ready to install.
 
 GabeBox sits next to [Moonlight](https://github.com/TheElixZammuto/moonlight-xbox) (games streamed from your PC) and [RetroArch](https://docs.libretro.com/guides/install-xbox/) (emulated systems) as another Developer Mode app, and it installs the same way.
 
@@ -19,7 +19,7 @@ GabeBox sits next to [Moonlight](https://github.com/TheElixZammuto/moonlight-xbo
 - **Steam Cloud saves.** **Manage → Cloud backups** creates and restores backups.
 - **Controller-first.** Navigate Big Picture and play with an Xbox controller.
 - **Native 1080p presentation.** Games render to a 1920 × 1080 window using shared GPU textures where possible, aiming for 60 FPS.
-- **Your files stay yours.** Releases contain no Valve files. GabeBox downloads Valve's client from Valve's own CDN on first launch and verifies it. Your installed games and saves are never modified; adaptations are applied to a temporary copy.
+- **Your files stay intact.** On first launch GabeBox downloads Valve's client from Valve's own CDN and verifies it. Game adaptations are applied to a temporary copy, so your installed games and saves stay as they are.
 
 ## Requirements
 
@@ -61,14 +61,14 @@ Progress on other titles is tracked in the [compatibility investigations](analys
 
 ## Limitations
 
-- **Experimental and per-game.** Many Windows games will not launch yet. Factorio, Unity titles and the DOS runtime for X-COM still need work, and 32-bit x86 titles such as Terraria need a shared 32-bit runtime.
+- **Experimental and per-game.** Coverage grows one title at a time; many Windows games do not launch yet. Factorio, Unity titles and the DOS runtime for X-COM still need work, and 32-bit x86 titles such as Terraria need a shared 32-bit runtime.
 - **Performance.** The goal is a sustained 60 FPS at 1080p. Hades and Spider-Man currently fall short. Games with their own frame caps or fixed resolutions keep them.
 - **Series S and Xbox One.** Series S is unverified. Xbox One in Developer Mode is untested and its older hardware would lower performance.
-- **No mouse.** A Dev Mode app cannot read a physical Xbox mouse. [Mouse input finding](analysis/xbox-mouse-input.md)
+- **Mouse.** Dev Mode apps cannot read a physical Xbox mouse, so games are played with a controller. [Mouse input finding](analysis/xbox-mouse-input.md)
 - **Steam Input and overlay.** Steam-owned controller remapping is untested, and the Play → overlay → Resume → Exit cycle is unverified on a physical controller.
-- **Downloads.** Pause and queue reordering are unsupported.
+- **Downloads.** Downloads run in the order queued, and each runs to completion.
 - **Saves.** Steam Cloud backup and restore are verified only for Slay the Spire. Test other games before relying on them.
-- **No Store.** Purchases must happen outside GabeBox.
+- **Store.** Purchases happen on Steam's phone app, PC client or website.
 - **Dev Mode constraints.** Games share a memory budget with the system, and the console must stay in Developer Mode.
 
 See all [open issues](https://github.com/clankur/GabeBox/issues?q=is%3Aissue+is%3Aopen) or the [Series X test ledger](analysis/big-picture-reliability.md).
@@ -89,4 +89,4 @@ To report a problem, open an [issue](https://github.com/clankur/GabeBox/issues).
 
 GabeBox follows Proton's component-based approach: reusable runtime adapters in `runtime/`, per-game compatibility profiles in `profiles/`, Big Picture and sign-in UI in `ui/`, packaging in `build_tools/`, and console checks in `probe/` and `tools/`. To build from source, publish a release or contribute, see [Building and contributing](docs/BUILDING.md) and the [contributor guidance](AGENTS.md).
 
-GabeBox is not affiliated with or endorsed by Valve or Microsoft.
+GabeBox is an independent community project built on Valve's Steam client and Microsoft's Xbox Developer Mode.
