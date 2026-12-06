@@ -5,6 +5,7 @@
     "XboxWin32Dxgi.dll",
     "XboxWin32Input.dll",
     "XboxWin32LoaderTrace.dll",
+    "XboxWin32SpiderTrace.dll",
     "XboxWin32SteamDiscovery.dll",
     "XboxWin32Window.dll",
     "XboxWin32XInput910.dll"

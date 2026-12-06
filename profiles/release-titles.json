@@ -1,5 +1,5 @@
 {
-  "description": "Titles every GabeBox release carries (build_tools/release_titles.py). Each entry pins the Steam build, the checked-in profile and the import recipes generated from the publisher's executable for that build with build_tools.redirect_pe_imports --recipe. The recipes are published as the title-data release asset named in .github/workflows/gabebox-build.yml.",
+  "description": "Titles every GabeBox release carries (build_tools/release_titles.py). Each entry pins the Steam build, the checked-in profile and the title data generated from the publisher's files for that build: import recipes made with build_tools.redirect_pe_imports --recipe (generated) and files its adapters read from the package root (assets), such as Spider-Man's converted texture-compression shaders. The title data is published as the release asset named in .github/workflows/gabebox-build.yml.",
   "titles": [
     {
       "app_id": "1145360",
@@ -31,6 +31,25 @@
       "surfaceless": true,
       "generated": {
         "steam-win32-shadow-427520.xwp": "a2df0e37acc15e40a5a0321c1e3716399c16692315a9f4a0295453da61bea787"
+      }
+    },
+    {
+      "app_id": "1817070",
+      "name": "Marvel's Spider-Man Remastered",
+      "build": "23986256",
+      "profile": "profiles/1817070/23986256",
+      "source_profile": "profiles/1817070/source.json",
+      "surfaceless": true,
+      "generated": {
+        "steam-win32-shadow-1817070.xwp": "00f9b99cca9aee26ebc44ca5f0b64ca652160fc1ebfebf027ef04a8ec9eb53d6",
+        "steam-win32-shadow-1817070-bink.xwp": "c95dc1f5d4f2f2b7f40b5500b31d2ceccc43d841406e86c30b14e99de78c0fd3",
+        "steam-win32-shadow-1817070-crashpad.xwp": "1d80ab5e1fdd072485ffa95f4397923e04f44a537c18331c2022d0bfbe2d1707"
+      },
+      "assets": {
+        "owned-compression-0.dxil": "507184227097375ae42c12619b4b5cd7c1ef3f66e5e7a10952b284d23bfdaade",
+        "owned-compression-1.dxil": "4c4406a708e302666f6998d16a49b2f517cf0afc7d1a9f72a44ee9308170e780",
+        "owned-compression-2.dxil": "6e87edbd070c355e8eaa97acbde80c1d945754dfbe009e74991acb64f2fdd832",
+        "owned-compression-3.dxil": "4da1ffdbfae54d36a94c52437cf18cfb103083126479971602c01cfdd88fba62"
       }
     }
   ]

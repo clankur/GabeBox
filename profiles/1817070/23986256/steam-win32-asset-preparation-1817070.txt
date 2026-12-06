@@ -1,0 +1,4 @@
+executable=SpiderAssetPrepare.exe
+recipes=spider-man-assets
+source=asset_archive
+output=Win32AssetOverlay-1817070-23986256

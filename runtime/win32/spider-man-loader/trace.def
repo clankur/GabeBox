@@ -1,4 +1,4 @@
-LIBRARY XboxWin32LoaderTrace.dll
+LIBRARY XboxWin32SpiderTrace.dll
 EXPORTS
     CreateFileA=XboxTraceCreateFileA @1
     CreateFileW=XboxTraceCreateFileW @2

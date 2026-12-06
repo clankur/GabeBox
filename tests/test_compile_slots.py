@@ -21,15 +21,15 @@ class CompileSlotPolicyTests(unittest.TestCase):
             subprocess.run([str(binary)], check=True)
 
     def test_play_loader_uses_the_shared_pool(self):
-        source = (ROOT / 'analysis/spider-man-play-loader/trace.c').read_text()
+        source = (ROOT / 'runtime/win32/spider-man-loader/trace.c').read_text()
         self.assertIn('#include "d3d12-compile-slots.h"', source)
         self.assertNotIn('CreateSemaphoreExW', source)
         self.assertIn('XboxPipelineReplaySetSlot(ReplaySlot)', source)
-        build = (ROOT / 'analysis/spider-man-play-loader/build.sh').read_text()
+        build = (ROOT / 'runtime/win32/spider-man-loader/build.sh').read_text()
         self.assertIn('play) mode_flags="-DPSO_SLOTS=4 -DPSO_BOOST_SLOTS=2 -DPSO_PRIORITY=1', build)
 
     def test_load_time_options_default_off(self):
-        source = (ROOT / 'analysis/spider-man-play-loader/trace.c').read_text()
+        source = (ROOT / 'runtime/win32/spider-man-loader/trace.c').read_text()
         for define, default in (('PSO_REPLAY_THREADS', 1), ('PSO_BG_RESERVE', 0), ('PSO_SKIP_WARMUP', 0),
                                 ('PSO_WARMUP_LIST', 0)):
             self.assertIn(f'#ifndef {define}\n#define {define} {default}\n#endif', source)
@@ -37,13 +37,13 @@ class CompileSlotPolicyTests(unittest.TestCase):
         self.assertIn('XboxCompileSlotsReserveBackground(PSO_BG_RESERVE)', source)
         hook = source[source.index('HANDLE WINAPI XboxTraceCreateFileW'):]
         self.assertLess(hook.index('#if PSO_SKIP_WARMUP'), hook.index('WarmupRouteOpen'))
-        warmup = (ROOT / 'analysis/spider-man-play-loader/pso-warmup.h').read_text()
+        warmup = (ROOT / 'runtime/win32/spider-man-loader/pso-warmup.h').read_text()
         # Only read-only opens are hidden; writes go to the session file, never the player's list.
         self.assertIn('if (*creation == OPEN_EXISTING && !(access & writes)) return TRUE;', warmup)
         self.assertIn('L".session"', warmup)
 
     def test_warmup_list_never_writes_the_players_file_while_serving(self):
-        warmup = (ROOT / 'analysis/spider-man-play-loader/pso-warmup.h').read_text()
+        warmup = (ROOT / 'runtime/win32/spider-man-loader/pso-warmup.h').read_text()
         body = warmup[warmup.index('HANDLE WarmupListOpen('):]
         # Writes go to the session list only once it has been served; otherwise the game's own file.
         self.assertIn('if (!warmupServingSession) return INVALID_HANDLE_VALUE;', body)
@@ -75,7 +75,7 @@ class CompileSlotPolicyTests(unittest.TestCase):
         ensure = replay[replay.index('static void XprEnsureRoot'):replay.index('static DWORD WINAPI XprReplayThread')]
         self.assertLess(ensure.index('AcquireSRWLockExclusive(&xprEnsureLock)'), ensure.index('const BOOL raced'))
         self.assertEqual(ensure.count('ReleaseSRWLockExclusive(&xprEnsureLock)'), 2)
-        source = (ROOT / 'analysis/spider-man-play-loader/trace.c').read_text()
+        source = (ROOT / 'runtime/win32/spider-man-loader/trace.c').read_text()
         self.assertIn('#if PSO_REPLAY_THREADS > 1\n#define XPR_SERIAL_ROOTS 1', source)
 
     def test_replay_claims_an_entry_only_after_admission(self):

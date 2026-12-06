@@ -12,6 +12,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +34,20 @@ JARS = {
 RENDER_SIZE = "854x480"
 
 
+def download(url, target, attempts=5):
+    """Fetch url into target, backing off on rate limits and transient network errors."""
+    for attempt in range(attempts):
+        try:
+            with urlopen(url, timeout=60) as response, target.open("xb") as output:
+                shutil.copyfileobj(response, output)
+            return
+        except (HTTPError, URLError, TimeoutError) as error:
+            target.unlink(missing_ok=True)
+            if attempt + 1 == attempts or (isinstance(error, HTTPError) and error.code not in (429, 500, 502, 503, 504)):
+                raise
+            time.sleep(min(60, 5 * 2 ** attempt))
+
+
 def fetch_jars(directory, source=None):
     directory.mkdir(parents=True, exist_ok=True)
     for name, (path, digest) in JARS.items():
@@ -40,8 +56,7 @@ def fetch_jars(directory, source=None):
             if source is not None:
                 shutil.copyfile(source / name, target)
             else:
-                with urlopen(MAVEN + path, timeout=60) as response, target.open("xb") as output:
-                    shutil.copyfileobj(response, output)
+                download(MAVEN + path, target)
         if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
             target.unlink()
             raise ValueError(f"{name} does not match its pinned SHA-256.")

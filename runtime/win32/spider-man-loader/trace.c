@@ -1050,7 +1050,7 @@ HMODULE WINAPI XboxLoadLibraryExA(LPCSTR name, HANDLE file, DWORD flags) {
         if (SameName(name, "sl.interposer.dll") &&
                 GetEnvironmentVariableW(L"XBOX_WIN32_STREAMLINE_UNAVAILABLE", option, ARRAYSIZE(option)) == 1 &&
                 option[0] == L'1') {
-            result = LoadPackagedLibrary(L"XboxWin32LoaderTrace.dll", 0);
+            result = LoadPackagedLibrary(L"XboxWin32SpiderTrace.dll", 0);
             if (result) {
                 error = previous;
                 const char trace[] = "asset streamline-delay-load=unavailable-adapter\r\n";
@@ -2615,6 +2615,19 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
             break;
         }
     }
+    // Overlays the host generated from this install (runtime/win32/spider-man-assets): the
+    // reference runtime TOC and every local_*.dsar archive it names, in one directory. The host
+    // sets the variable only after the generator verified every file.
+    // Read straight into the caller's buffer: the loader is freestanding and has no stack probes.
+    const DWORD generatedSize = GetEnvironmentVariableW(L"XBOX_WIN32_PREPARED_ASSETS", destination, capacity);
+    const BOOL useGenerated = generatedSize && generatedSize < capacity;
+    DWORD baseLength = 0;
+    while (base[baseLength]) ++baseLength;
+    if (useGenerated && !kind && baseLength > 11 && baseLength < 64 &&
+            CompareStringOrdinal(base, 6, L"local_", 6, TRUE) == CSTR_EQUAL &&
+            CompareStringOrdinal(base + baseLength - 5, 5, L".dsar", 5, TRUE) == CSTR_EQUAL) {
+        kind = 3;
+    }
     if (!kind) {
         SetLastError(previous);
         return path;
@@ -2630,12 +2643,33 @@ static LPCWSTR RoutePreparedAsset(LPCWSTR path, WCHAR *destination, DWORD capaci
     const WCHAR *root = WithoutExtendedPrefix(install);
     DWORD rootLength = rootSize - (DWORD)(root - install);
     while (rootLength && root[rootLength - 1] == L'\\') --rootLength;
+    static const WCHAR archiveFolder[] = L"\\asset_archive\\";
+    const DWORD folderLength = ARRAYSIZE(archiveFolder) - 1;
+    const BOOL inArchiveFolder = actualSize - (DWORD)(actualDos - actual) == rootLength + folderLength + baseLength &&
+        CompareStringOrdinal(actualDos + rootLength, folderLength, archiveFolder, folderLength, TRUE) == CSTR_EQUAL;
     if (actualSize - (DWORD)(actualDos - actual) <= rootLength ||
             CompareStringOrdinal(actualDos, rootLength, root, rootLength, TRUE) != CSTR_EQUAL ||
-            (!EqualAssetPath(actualDos + rootLength, sources[kind - 1]) &&
-             (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc")))) {
+            (useGenerated ? !inArchiveFolder && (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc")) :
+             (!EqualAssetPath(actualDos + rootLength, sources[kind - 1]) &&
+              (kind != 1 || !EqualAssetPath(actualDos + rootLength, L"\\toc"))))) {
         SetLastError(previous);
         return path;
+    }
+    if (useGenerated) {
+        static const WCHAR index[] = L"runtime-toc";
+        const WCHAR *name = kind == 1 ? index : base;
+        const DWORD nameLength = kind == 1 ? ARRAYSIZE(index) - 1 : baseLength;
+        if (generatedSize + 1 + nameLength + 1 > capacity) {
+            SetLastError(previous);
+            return path;
+        }
+        DWORD i = generatedSize;
+        destination[i++] = L'\\';
+        for (DWORD j = 0; j < nameLength; ++j) destination[i++] = name[j];
+        destination[i] = 0;
+        *asset = kind == 3 && EqualAssetPath(base, sources[1] + 15) ? 2 : kind;
+        SetLastError(previous);
+        return destination;
     }
     if (kind == 2) {
         static const WCHAR nesting[] = L"\\steamapps\\common\\";
@@ -2810,7 +2844,17 @@ HANDLE WINAPI XboxTraceCreateFileW(LPCWSTR path, DWORD access, DWORD share, LPSE
     const LPCWSTR selected = mapped ? mapped : creation == OPEN_EXISTING && !(access & ~readAccess) && !(attributes & FILE_FLAG_DELETE_ON_CLOSE)
         ? RoutePreparedAsset(path, prepared, ARRAYSIZE(prepared), &asset) : path;
     HANDLE result = CreateFileW(selected, access, share, security, creation, attributes, templateFile);
-    const DWORD error = GetLastError();
+    DWORD error = GetLastError();
+    if (asset && result == INVALID_HANDLE_VALUE && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+        // The prepared overlay is generated from the player's own install and is not part of a
+        // release package. Without it the game reads its stock asset (an unprepared TOC never
+        // names the prepared archives), instead of failing the open and faulting later.
+        RecordPreparedAssetOpen(asset, FALSE, error);
+        AppendTrace("asset prepared-asset-fallback=stock\r\n", 37);
+        asset = 0;
+        result = CreateFileW(path, access, share, security, creation, attributes, templateFile);
+        error = GetLastError();
+    }
     if (asset >= 2 && result != INVALID_HANDLE_VALUE)
         InterlockedExchangePointer(&preparedArchiveHandles[asset - 2], result);
     if (asset) RecordPreparedAssetOpen(asset, result != INVALID_HANDLE_VALUE, error);

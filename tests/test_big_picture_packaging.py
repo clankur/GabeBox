@@ -325,6 +325,51 @@ class BigPicturePackageTests(unittest.TestCase):
         stage_trials(self.layout, [f"{app}={profile}"], template)
         self.assertEqual((self.layout / marker).read_bytes(), b"")
 
+    def test_win32_asset_preparation_stages_the_generator_and_recipes(self):
+        self.layout.mkdir()
+        profile = self.work / "asset-preparation-profile"
+        profile.mkdir()
+        app = "1817070"
+        build = "23986256"
+        (profile / f"steam-win32-shadow-{app}.txt").write_text(f"{build}\nGame.exe\n\n\n\n\nloader-trace\n")
+        (profile / f"steam-win32-shadow-{app}.xwp").write_bytes(
+            struct.pack("<8sQQII32s", b"XWPEV2\r\n", 512, 256, 64, 32, bytes(32)) + bytes(96))
+        (profile / f"steam-win32-source-{app}.json").write_text(json.dumps({build: [
+            {"path": "Game.exe", "size": 512, "sha256": "1" * 64}]}))
+        marker = f"steam-win32-asset-preparation-{app}.txt"
+        declaration = ("executable=SpiderAssetPrepare.exe\nrecipes=spider-man-assets\nsource=asset_archive\n"
+                       "output=Win32AssetOverlay-1817070-23986256\n")
+        (profile / marker).write_text(declaration.replace("asset_archive", "..\\asset_archive"))
+
+        def template(name, native, generator=True):
+            path = self.work / name
+            with ZipFile(path, "w") as archive:
+                archive.writestr("AppxManifest.xml", MANIFEST.replace(
+                    b'Name="XboxPortabilityProbe.BigPicture"', b'Name="XboxPortabilityProbe.ChildProcess.SteamCore"'))
+                archive.writestr("ProbeNative.dll", native.encode("utf-16le"))
+                for member in ("XboxProbe.Native.winmd", "XboxWin32Input.dll", "XboxWin32Desktop.dll",
+                               "XboxWin32LoaderTrace.dll"):
+                    archive.writestr(member, b"runtime fixture")
+                if generator:
+                    archive.writestr("SpiderAssetPrepare.exe", b"generator")
+                    archive.writestr("spider-man-assets/batch.tsv", b"ASSETGEN_BATCH_V1\n")
+                    archive.writestr("spider-man-assets/runtime-toc.tsv", b"ASSETGEN_TOC_V1\n")
+            return path
+
+        supported = "steam_source_check=steam_shadow_companion_hashes=verified steam_asset_preparation="
+        with self.assertRaisesRegex(ValueError, "Invalid asset preparation line"):
+            stage_trials(self.layout, [f"{app}={profile}"], template("parent.appx", supported))
+        (profile / marker).write_text(declaration)
+        with self.assertRaisesRegex(ValueError, "has no SpiderAssetPrepare.exe"):
+            stage_trials(self.layout, [f"{app}={profile}"], template("missing.appx", supported, generator=False))
+        with self.assertRaisesRegex(ValueError, "asset preparation support"):
+            stage_trials(self.layout, [f"{app}={profile}"],
+                         template("old.appx", "steam_source_check=steam_shadow_companion_hashes=verified"))
+        stage_trials(self.layout, [f"{app}={profile}"], template("current.appx", supported))
+        self.assertEqual((self.layout / marker).read_bytes(), declaration.replace("\n", "\r\n").encode("ascii"))
+        self.assertEqual((self.layout / "SpiderAssetPrepare.exe").read_bytes(), b"generator")
+        self.assertEqual((self.layout / "spider-man-assets/runtime-toc.tsv").read_bytes(), b"ASSETGEN_TOC_V1\n")
+
     def test_win32_legacy_steam_sdk_requires_a_matching_unmodified_staged_companion(self):
         self.layout.mkdir()
         profile = self.work / "legacy-sdk-profile"

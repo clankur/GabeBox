@@ -236,6 +236,54 @@ jobs:
                 /dynamicbase /nxcompat /highentropyva /nodefaultlib /Brepro /dll $entry `
                 "/def:runtime/win32/$($adapter.Module).def" "/out:$steamLayout/$($adapter.Name).dll" @objects @libraries
             }
+            # Spider-Man's play loader (profiles/1817070/23986256/play-build.json), the same build as
+            # runtime/win32/spider-man-loader/build.sh play. It has its own module name so the shared
+            # XboxWin32LoaderTrace.dll the other titles bind stays unchanged.
+            $mingw = 'C:\mingw64\x86_64-w64-mingw32'
+            if (-not (Test-Path "$mingw\include\d3d12.h") -or -not (Test-Path "$mingw\lib\libbcrypt.a")) {
+              throw "The Spider-Man loader needs the runner's MinGW-w64 headers and libbcrypt.a in $mingw."
+            }
+            $spider = 'runtime/win32/spider-man-loader'
+            & "$llvm\clang.exe" --target=x86_64-w64-mingw32 -isystem "$mingw\include" -O2 `
+              -D_WIN32_WINNT=0x0a00 -DWINVER=0x0a00 -DPLAY_BUILD -DHEAP_ADDR -DMEM_CENSUS -DMC_NO_CENSUS -DNO_PLACER `
+              -DLAZY_GENERAL -DPROC_VIEW -DPSO_SLOTS=4 -DPSO_BOOST_SLOTS=2 -DPSO_PRIORITY=1 -DSOUNDBANK_MIB=128 `
+              -DHOSTED_RENDER_WIDTH=1280 -DHOSTED_RENDER_HEIGHT=720 -DPSO_WARMUP_LIST=1 -DPSO_REPLAY_THREADS=3 `
+              -DPSO_BG_RESERVE=1 -DNO_PERF_SEC -fms-extensions -ffreestanding -fno-stack-protector -Wall `
+              -Wno-unused-function -Wno-unused-variable "-I$spider" -Iruntime/win32 -c "$spider/trace.c" `
+              -o "$work/spider-trace.o"
+            if ($LASTEXITCODE) { throw 'The Spider-Man loader did not compile.' }
+            & "$llvm\llvm-dlltool.exe" -m i386:x86-64 -d "$spider/ntdll-eh.def" -l "$work/spider-ntdll-eh.lib"
+            & "$llvm\lld-link.exe" /nologo /machine:x64 /subsystem:windows,10.00 /appcontainer `
+              /dynamicbase /nxcompat /highentropyva /nodefaultlib /Brepro /dll /noentry "/def:$spider/trace.def" `
+              "/out:$steamLayout/XboxWin32SpiderTrace.dll" "$work/spider-trace.o" $lib "$mingw\lib\libbcrypt.a" `
+              "$work/spider-ntdll-eh.lib"
+            if ($LASTEXITCODE) { throw 'The Spider-Man loader did not link.' }
+            # Spider-Man's asset preparation (runtime/win32/spider-man-assets, GPL-3.0-only). The profile's
+            # steam-win32-asset-preparation file runs it before launch to rebuild the reference overlays
+            # from the player's install. MSVC with /fp:fast matches the reference's DirectXTex build.
+            $assets = Join-Path $work 'spider-assets'
+            & python runtime/win32/spider-man-assets/fetch_inputs.py $assets
+            if ($LASTEXITCODE) { throw 'The asset preparation inputs did not download.' }
+            $assetObjects = Join-Path $work 'spider-assets-obj'
+            New-Item -ItemType Directory -Path $assetObjects | Out-Null
+            & cl.exe /nologo /c /O2 /MT /TC /DWINAPI_FAMILY=WINAPI_FAMILY_APP /DNDEBUG "/Fo$assetObjects\" `
+              "$assets\src\lz4.c" "$assets\src\miniz.c"
+            if ($LASTEXITCODE) { throw 'The asset preparation codecs did not compile.' }
+            $textureSources = @('BC', 'BC4BC5', 'BC6HBC7', 'DirectXTexCompress', 'DirectXTexConvert', 'DirectXTexImage',
+              'DirectXTexMipmaps', 'DirectXTexMisc', 'DirectXTexResize', 'DirectXTexUtil') | ForEach-Object { "$assets\src\$_.cpp" }
+            & cl.exe /nologo /c /O2 /fp:fast /EHsc /MT /std:c++17 /Zc:__cplusplus /DWINAPI_FAMILY=WINAPI_FAMILY_APP `
+              /DWIN32 /D_WINDOWS /DNDEBUG /DUNICODE /D_UNICODE "/I$assets\src" "/Fo$assetObjects\" @textureSources `
+              runtime/win32/spider-man-assets/texture-convert.cpp runtime/win32/spider-man-assets/prepare.cpp
+            if ($LASTEXITCODE) { throw 'The asset preparation tool did not compile.' }
+            & link.exe /nologo /machine:x64 /subsystem:windows /appcontainer /dynamicbase /nxcompat /highentropyva `
+              /entry:wmainCRTStartup /manifest:embed /manifestuac:no /Brepro "/out:$steamLayout\SpiderAssetPrepare.exe" `
+              "$assetObjects\*.obj" $lib
+            if ($LASTEXITCODE) { throw 'The asset preparation tool did not link.' }
+            $assetFolder = Join-Path $steamLayout 'spider-man-assets'
+            New-Item -ItemType Directory -Path "$assetFolder\licenses" | Out-Null
+            Copy-Item "$assets\recipes\*" $assetFolder
+            Copy-Item runtime/win32/spider-man-assets/README.md "$assetFolder\README.md"
+            Copy-Item "$assets\src\LICENSE-*.txt" "$assetFolder\licenses"
             & "$llvm\lld-link.exe" /nologo /machine:x64 /subsystem:windows,10.00 /appcontainer `
               /dynamicbase /nxcompat /highentropyva /nodefaultlib /Brepro /dll /noentry `
               /def:runtime/win32/xinput910.def "/out:$steamLayout/XboxWin32XInput910.dll" "$work/win32-xinput.obj" $lib

@@ -1175,7 +1175,7 @@ The magenta roads seen in run A2 were the separate lighting-probe tint, not the 
 - `light-grid-slots-1024-overlay.json` / `.bin` now declares the cap in the build-matched profile: `mov r14d, 0x400` at RVA `0x17233A6`, the `LightGridManager` slot count. The base recipe carried it before, so a diagnostic package could silently drop it.
 - The overlay replaces the identical existing entry. The staged recipe is byte-identical (`748e3130…`), so the change is idempotent.
 - `tests/test_spider_profile_overlays.py` pins the offset and the patch bytes.
-- The play loader snapshot (`analysis/spider-man-play-loader/`, mode `play`) builds the installed loader `29c66e2a…`.
+- The play loader snapshot (`runtime/win32/spider-man-loader/`, mode `play`) builds the installed loader `29c66e2a…`.
 
 **Installed play build.** `1.0.63026.0`, appx SHA-256 `6788e5f3…`:
 
@@ -1359,7 +1359,7 @@ No console time was used. The analysis is static, on the verified `Spider-Man.ex
 
 **The change.** Commits `75cd264`, `583f1cb` and `0807bde`. Every option is off by default.
 
-- **`-DPSO_SKIP_WARMUP=1`** (`analysis/spider-man-play-loader/pso-warmup.h`):
+- **`-DPSO_SKIP_WARMUP=1`** (`runtime/win32/spider-man-loader/pso-warmup.h`):
   - A read-only `CreateFileW` or `GetFileAttributesW` of `xbox0.pso` returns `ERROR_FILE_NOT_FOUND`.
   - Write opens go to `xbox0.pso.session`, truncated on the run's first open. The player's list is not touched, and removing the define restores the warm-up.
   - Records: `asset pso-warmup hidden` and `asset pso-warmup session-open ok|error=`.
@@ -2207,3 +2207,50 @@ The render target is `R11G11B10_FLOAT` (format 26) with a `D32_FLOAT_S8X24_UINT`
 - **Autoplay runs once per package version** (`steamBigPictureLaunchProbePackage` in local settings), so each new launch needs a new version. Device Portal refuses downgrades.
 - **Remote pad and mouse input do not reach the Big Picture web view.** The first pad press in the game only wakes the menu.
 - **After a crash, the newest TempState stage can be the previous run's.** Copy `loader-trace.txt` while the game is running.
+
+## Release builds prepare the world overlays on the Xbox (December 5)
+
+GabeBox releases boot Spider-Man to its menus, but the world load ran out of memory: `mc-sample commit-mib=5058 avail-mib=61`, then `lazy-commit-failed` in the AssetHeap range. Dev builds avoided this with overlays generated on the Mac from the player's install. A release package can't carry those files.
+
+Releases now generate the overlays on the console instead. `SpiderAssetPrepare.exe` is a C++ port of the reference asset preparation and follows the reference `batch.tsv` and `runtime-toc` recipes exactly. Before the launch, ProbeNative runs it from the build-matched `steam-win32-asset-preparation-1817070.txt` declaration. It writes 12 archives and the runtime TOC to `<library>\Win32AssetOverlay-1817070-23986256` and checks each file against the pinned SHA-256 values. After that, the loader serves `asset_archive\toc` and every `local_*.dsar` file from that folder. [Asset preparation](../runtime/win32/spider-man-assets/README.md)
+
+Package `1.1.1.4`, built from the CI Steam Core template of run [47582316323](https://github.com/clankur/GabeBox/actions/runs/47582316323), was tested on Xbox Series X:
+
+| Check | Result |
+| --- | --- |
+| First launch | `steam_asset_preparation=ready`, exit 0, 90,656 ms, `ready: prepared and verified 13 files` |
+| Generator memory | 322 MiB peak commit |
+| New game in an empty slot | Opening cutscene, swinging, then the rooftop tutorial ("Press A to jump, then hold RT to swing") |
+| Game memory | 4.85 GB commit, held steady for 5 minutes after **Start** (peak 4.99 GB during the load) |
+
+The player's saves were backed up first and restored byte for byte afterwards. Steam Cloud upload was blocked (`download-unconfirmed`), so the test didn't change the cloud copy.
+
+The reference runtime TOC leaves the 13 authored-LOD vehicle models that the dev overlay trimmed on their original archives. The world still fits within the memory limit.
+
+The old `Win32AssetOverlay-1817070-23986256-e64d5bc6139e.dsar` (854 MB) in the Steam library is no longer read. It stays in place until the player chooses to remove it.
+
+### Independent verification (December 5, lease #300)
+
+A separate verifier re-ran package `1.1.1.4` (run `1796514625104`):
+
+- **Second launch.** `steam_asset_preparation=ready`, exit 0 in 94 ms, with `ready: verified outputs unchanged`. The first launch took 90,656 ms.
+- **Loader.** The trace recorded `prepared-toc-open=ok` once, `prepared-archive-open=ok` once and `prepared-model-open=ok` 11 times: 13 opens, all with code 0, and no `prepared-asset-fallback=stock`. The trace doesn't print the opened paths. The folder comes from `RoutePreparedAsset`, which routes `local_*.dsar` only when `XBOX_WIN32_PREPARED_ASSETS` is set.
+- **Memory.** The verifier took about 7 minutes of open-world swinging along the waterfront. Peak commit was 4,894 MiB (loader: `peak-mib=4898 avail-mib=355`, limit 5,120 MiB), with no `lazy-commit-failed`. Peak headroom is about 220 MiB.
+- **Visual cost.** Some textures are visibly low resolution, including props in the apartment and some building facades. The reference recipes reduce those textures.
+- **Not separated in this run.** A physical controller was active during the run, so the new-game path and controller attribution weren't checked independently. Audio initialized (`xaudio27-create-mastering-voice` returned 0). Nobody confirmed a named sound in this run. Save and reload, return to the library and FPS weren't measured.
+
+### Open-world hitches with the prepared overlays (December 6, lease #301)
+
+The traversal sample used package `1.1.1.5`, which is the `1.1.1.4` layout plus `fhd-measure.txt`. It started a new game in an empty slot and swung and climbed for 255 seconds by remote input, from 00:05:55Z. No screenshots or process sampling ran during the window. The Device Portal screenshots taken in the verifier run stall presentation for about half a second each, so some of the hitches seen then came from the measurement itself.
+
+`tools.measure --stutter --producer-log` results, with hardware shared textures at 1280×720 internal and 1920×1080 output:
+
+| Measure | Value |
+| --- | --- |
+| Average FPS | 58.6 |
+| Frame time (p50 / p95 / p99) | 16.7 / 18.2 / 19.7 ms |
+| Frames over 33 ms | 50 (11.8 per minute); 40 of them, all under 100 ms, have no recorded cause |
+| Frames over 100 ms | 8 (1.9 per minute), all attributed to pipeline compiles (4.6 s in total) |
+| Worst frame | 904 ms |
+
+All eight long frames fell between 00:07:09Z and 00:07:42Z, about 75 seconds into traversal. The remaining 2.5 minutes had none. The render thread compiled 10 new pipelines (`replay=1`) for 100 ms or more. Replay finished with `replayed=507 hits=73 misses=2055 wall-ms=109905`. This matches the first-use pipeline hitches recorded earlier: the remaining fixes are a larger seeded pipeline database and asynchronous first-use compiles. It isn't caused by the overlays or by the profiling.
