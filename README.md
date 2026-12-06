@@ -4,7 +4,7 @@
 
 **Turn your Xbox into a GabeCube.**
 
-GabeBox is the SteamOS experience on Xbox Series X and Series S in Developer Mode. Boot into a controller-first Steam Big Picture library, sign in with Steam Guard, install games you already own, and play them locally on the console.
+GabeBox aims to bring Valve's SteamOS experience to Xbox Series X, Series S and Xbox One in Developer Mode, wherever UWP apps run. Boot into a controller-first Steam Big Picture library, sign in with Steam Guard, install games you already own, and play them locally on the console.
 
 GabeBox adapts desktop windowing, graphics, audio and controller input so supported Windows games can run on the Xbox. It is a library for the games you already own. Buy games with the Steam app on your phone, Steam on a PC, or [store.steampowered.com](https://store.steampowered.com/), and they appear in your GabeBox library, ready to install.
 
@@ -23,7 +23,7 @@ GabeBox sits next to [Moonlight](https://github.com/TheElixZammuto/moonlight-xbo
 
 ## Requirements
 
-- **Xbox Series X or Series S** in Developer Mode with Device Portal enabled and an Xbox profile signed in. [Activate Developer Mode](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/devkit-activation)
+- **Xbox Series X, Series S or Xbox One** in Developer Mode with Device Portal enabled and an Xbox profile signed in. Series X is the tested console. [Activate Developer Mode](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/devkit-activation)
 - **A Steam account** that owns the games you want to play, with Steam Guard in the Steam Mobile app.
 - **Internet access and storage.** First launch downloads about 150 MB of Steam files, and each game needs its full install size on Xbox Development Storage or a USB drive. See [Storage](#storage).
 - **A browser** on a computer, phone or tablet that can reach the Xbox's Device Portal.
@@ -63,7 +63,7 @@ Progress on other titles is tracked in the [compatibility investigations](analys
 
 - **Experimental and per-game.** Coverage grows one title at a time; many Windows games do not launch yet. Factorio, Unity titles and the DOS runtime for X-COM still need work, and 32-bit x86 titles such as Terraria need a shared 32-bit runtime.
 - **Performance.** The goal is a sustained 60 FPS at 1080p. Hades and Spider-Man currently fall short. Games with their own frame caps or fixed resolutions keep them.
-- **Series S and Xbox One.** Series S is unverified. Xbox One in Developer Mode is untested and its older hardware would lower performance.
+- **Series S and Xbox One.** Series S is unverified. Xbox One runs UWP apps in Developer Mode, so GabeBox can install there, but it is untested and its older CPU and GPU would lower game performance.
 - **Mouse.** Dev Mode apps cannot read a physical Xbox mouse, so games are played with a controller. [Mouse input finding](analysis/xbox-mouse-input.md)
 - **Steam Input and overlay.** Steam-owned controller remapping is untested, and the Play → overlay → Resume → Exit cycle is unverified on a physical controller.
 - **Downloads.** Downloads run in the order queued, and each runs to completion.
